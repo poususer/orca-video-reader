@@ -154,3 +154,56 @@ test("dedupeTextlib keeps highest quality subtitle over webpage duplicate", () =
   assert.equal(res.keptCount, 1);
   assert.deepEqual(new Set(removed), new Set(["tl-old-douyin", "tl-dup-bili"]));
 });
+
+test("textlib.ingest strips Douyin web noise and extracts title/author at write time", async () => {
+  const { createTextLib } = await import("../src/core/textlib.js");
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vu-ingest-test-"));
+  try {
+    const tl = createTextLib({
+      ctx: { dataDir: () => tmpDir, logger: { warn: () => {} } },
+      config: () => ({ textlibRoot: tmpDir, textlibEnabled: true }),
+      log: () => {},
+    });
+    const rawDouyin = [
+      "热评：",
+      "路人甲",
+      "说得太对了",
+      "页面文字：开启读屏标签",
+      "精选",
+      "章节要点",
+      "核心结论是不要重复造轮子。",
+      "内容由AI生成",
+      "展开",
+      "别再搭 Agent 平台了 #Agent #AI",
+      "发布时间：2026-12-23 12:00",
+      "琢磨先生",
+      "粉丝 2474",
+      "推荐视频",
+      "熊出没第一集",
+      "全部评论",
+      "路人甲",
+      "说得太对了",
+    ].join("\n");
+    const saved = tl.ingest(
+      {
+        meta: { title: "https://www.douyin.com/video/123456", sourceUrl: "https://www.douyin.com/video/123456" },
+        route: { chosen: "webpage" },
+        transcript: { text: rawDouyin, source: "webpage" },
+      },
+      { kind: "douyin", url: "https://www.douyin.com/video/123456" },
+      "cache-1"
+    );
+    const shown = tl.show(saved.id);
+    assert.equal(shown.entry.title, "别再搭 Agent 平台了");
+    assert.equal(shown.entry.author, "琢磨先生");
+    assert.equal(shown.text.includes("熊出没第一集"), false);
+    assert.equal(shown.text.includes("开启读屏标签"), false);
+    assert.equal(shown.text.includes("核心结论是不要重复造轮子。"), true);
+    assert.equal(shown.body.includes("## 一句话"), false);
+    assert.equal(shown.body.includes("## 关键结论"), false);
+    // "说得太对了" should appear only once in body (duplicate under 全部评论 stripped)
+    assert.equal((shown.body.match(/说得太对了/g) || []).length, 1);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

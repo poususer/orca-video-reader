@@ -335,10 +335,6 @@ function createTextLib(options) {
       "",
       `# ${meta.title || "\u672A\u547D\u540D\u5185\u5BB9"}`,
       "",
-      ...(meta.summary && !/^\[00:0[0-9]\]/.test(String(meta.summary).trim()) ? ["## \u4E00\u53E5\u8BDD", meta.summary, ""] : []),
-      ...(Array.isArray(meta.key_points) && meta.key_points.length && !meta.key_points.every((v) => /^\[00:0[0-9]\]/.test(String(v).trim()))
-        ? ["## \u5173\u952E\u7ED3\u8BBA", ...meta.key_points.map((v) => `- ${v}`), ""]
-        : []),
       "## \u6B63\u6587 / \u5B57\u5E55",
       meta.text || "\uFF08\u672A\u62FF\u5230\u6B63\u6587\u6216\u5B57\u5E55\uFF09",
       "",
@@ -382,23 +378,76 @@ function createTextLib(options) {
     if (m && m[1]) return compact(m[1]).slice(0, 60);
     return "";
   }
+  function stripDouyinWebNoise(rawText, sourceType) {
+    const lines = String(rawText || "").split(/\r?\n/);
+    const isDouyinWeb =
+      sourceType === "douyin" ||
+      lines.some((l) => l.trim() === "开启读屏标签" || l.trim() === "页面文字：开启读屏标签");
+    if (!isDouyinWeb) return String(rawText || "");
+    const noiseExact = new Set([
+      "开启读屏标签", "页面文字：开启读屏标签", "读屏标签已关闭",
+      "精选", "推荐", "AI抖音", "关注", "朋友", "我的", "直播", "放映厅", "短剧", "小游戏",
+      "搜索", "更多", "壁纸", "通知", "消息", "投稿", "登录", "00:00 / 00:00", "下一章",
+      "因浏览器限制，当前为静音", "打开声音", "倍速", "智能", "清屏", "连播",
+      "个人观点，仅供参考", "作者声明：个人观点，仅供参考", "内容由AI生成",
+      "展开", "举报", "分享", "回复", "点击加载更多", "请先登录后发表评论", "大家都在搜：", "..."
+    ]);
+    const out = [];
+    let inSidebarRecommend = false;
+    let seenHotComments = false;
+    let skipDuplicateComments = false;
+    for (const line of lines) {
+      const t = line.trim();
+      if (t === "热评：") {
+        seenHotComments = true;
+        out.push("### 精选热评");
+        continue;
+      }
+      if (t === "推荐视频") {
+        inSidebarRecommend = true;
+        continue;
+      }
+      if (t === "全部评论") {
+        inSidebarRecommend = false;
+        if (seenHotComments) skipDuplicateComments = true;
+        continue;
+      }
+      if (t.startsWith("## ")) {
+        inSidebarRecommend = false;
+        skipDuplicateComments = false;
+      }
+      if (inSidebarRecommend || skipDuplicateComments) continue;
+      if (noiseExact.has(t)) continue;
+      if (/^展开\d+条回复$/.test(t)) continue;
+      if (/^\d+$/.test(t)) continue;
+      if (t === "章节要点") {
+        out.push("### 章节要点");
+        continue;
+      }
+      out.push(line);
+    }
+    return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  }
   function derive(result, inp, identityHash) {
     const r = result || {};
     const m = r.meta || {};
-    const text = String(r.transcript?.text || "");
+    const rawText = String(r.transcript?.text || "");
     const visual = String(r.visual?.description || "");
     const rawTitle = m.title || (typeof inp?.raw === "string" ? inp.raw : inp?.text || "") || identityHash.slice(0, 8);
     const sourceType = sourceTypeOf(inp, m);
     const contentKind = contentKindOf(r, m);
     const sourceUrl = String(m.canonical_url || m.sourceUrl || inp?.url || "");
+    const title = extractBetterTitle(rawTitle, rawText);
+    const author = extractBetterAuthor(m.author, rawText);
+    const text = stripDouyinWebNoise(rawText, sourceType);
     const summary = compact(m.summary || r.summary || text.slice(0, 180) || visual.slice(0, 180)) || "\uFF08\u65E0\u6B63\u6587\u6458\u8981\uFF09";
     return {
-      title: extractBetterTitle(rawTitle, text),
+      title,
       source_type: sourceType,
       source_url: sourceUrl,
       canonical_url: String(m.canonical_url || normalizeUrl(sourceUrl)),
       platform: String(m.platform || inp?.site || sourceType),
-      author: extractBetterAuthor(m.author, text),
+      author,
       created_at: String(m.created_at || m.publishedAt || (/* @__PURE__ */ new Date()).toISOString()),
       ingested_at: (/* @__PURE__ */ new Date()).toISOString(),
       last_accessed_at: (/* @__PURE__ */ new Date()).toISOString(),
