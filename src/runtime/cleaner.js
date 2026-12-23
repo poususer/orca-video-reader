@@ -4,6 +4,7 @@ import path from "node:path";
 export const DEFAULT_SETTINGS = {
   readMode: "auto", // "auto" | "direct" | "worker"
   workerThresholdChars: 5000,
+  douyinMatchBilibili: true,
 };
 
 export function settingsFilePath(dataRoot) {
@@ -18,7 +19,8 @@ export function loadUserSettings(dataRoot) {
     const readMode = ["auto", "direct", "worker"].includes(raw?.readMode) ? raw.readMode : DEFAULT_SETTINGS.readMode;
     const n = Number(raw?.workerThresholdChars);
     const workerThresholdChars = Number.isFinite(n) && n >= 500 && n <= 100000 ? Math.round(n) : DEFAULT_SETTINGS.workerThresholdChars;
-    return { readMode, workerThresholdChars };
+    const douyinMatchBilibili = typeof raw?.douyinMatchBilibili === "boolean" ? raw.douyinMatchBilibili : DEFAULT_SETTINGS.douyinMatchBilibili;
+    return { readMode, workerThresholdChars, douyinMatchBilibili };
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
@@ -35,6 +37,9 @@ export function saveUserSettings(dataRoot, patch = {}) {
     if (Number.isFinite(n) && n >= 500 && n <= 100000) {
       next.workerThresholdChars = Math.round(n);
     }
+  }
+  if (typeof patch.douyinMatchBilibili === "boolean") {
+    next.douyinMatchBilibili = patch.douyinMatchBilibili;
   }
   const p = settingsFilePath(dataRoot);
   fs.mkdirSync(path.dirname(p), { recursive: true });
@@ -232,5 +237,83 @@ export function buildReadStrategy(chars, settings, digestInfo) {
     hasDigest: false,
     digestPath: null,
     guidance: `正文约 ${chars} 字（未超阈值 ${threshold} 字），可直接读取清洗后正文（textlib_show view="cleaned"）。`,
+  };
+}
+
+function canonicalVideoKey(item) {
+  const url = String(item?.source_url || item?.canonical_url || "").trim();
+  const bv = url.match(/BV[0-9A-Za-z]{10}/);
+  if (bv) return `bili:${bv[0]}`;
+  const dy = url.match(/douyin\.com\/video\/(\d+)/);
+  if (dy) return `douyin:${dy[1]}`;
+  if (url) {
+    try {
+      const u = new URL(url);
+      return `url:${u.origin}${u.pathname.replace(/\/+$/, "")}`;
+    } catch {
+      return `url:${url}`;
+    }
+  }
+  return "";
+}
+
+function normalizedTitleKey(title) {
+  const t = String(title || "")
+    .replace(/^https?:\/\/\S+$/i, "")
+    .replace(/【[^】]*】/g, "")
+    .replace(/[^\p{L}\p{N}]+/gu, "")
+    .toLowerCase();
+  return t.length >= 6 ? `title:${t.slice(0, 32)}` : "";
+}
+
+function qualityScore(item) {
+  const route = String(item?.route || "").toLowerCase();
+  const routeScore = route === "subtitle" ? 3000000 : route === "asr" ? 2000000 : 1000000;
+  const words = Math.min(Number(item?.word_count || 0), 500000);
+  return routeScore + words;
+}
+
+/**
+ * 安全去重：先按视频规范化 URL/BV 号去重，再按同标准化标题去重。
+ * 每组保留质量最高（subtitle > asr > webpage，同级保留字数最多/最新）的一条，
+ * 其余重复项通过 textlib.remove 安全移入回收站。
+ */
+export function dedupeTextlib(textlib) {
+  const all = textlib.list({ limit: 5000 }) || [];
+  if (all.length <= 1) return { ok: true, removedCount: 0, keptCount: all.length, removedIds: [] };
+
+  const removedIds = new Set();
+
+  const dedupeByKey = (entries, keyFn) => {
+    const groups = new Map();
+    for (const item of entries) {
+      if (removedIds.has(item.id)) continue;
+      const k = keyFn(item);
+      if (!k) continue;
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(item);
+    }
+    for (const list of groups.values()) {
+      if (list.length <= 1) continue;
+      list.sort((a, b) => {
+        const diff = qualityScore(b) - qualityScore(a);
+        if (diff !== 0) return diff;
+        return String(b.ingested_at || "").localeCompare(String(a.ingested_at || ""));
+      });
+      for (const dup of list.slice(1)) {
+        const res = textlib.remove(dup.id, { reason: "dedupe_auto" });
+        if (res?.ok) removedIds.add(dup.id);
+      }
+    }
+  };
+
+  dedupeByKey(all, canonicalVideoKey);
+  dedupeByKey(all, (item) => normalizedTitleKey(item.title));
+
+  return {
+    ok: true,
+    removedCount: removedIds.size,
+    keptCount: all.length - removedIds.size,
+    removedIds: [...removedIds],
   };
 }

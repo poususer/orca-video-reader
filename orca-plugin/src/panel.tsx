@@ -20,6 +20,7 @@ import {
   Separator,
   set,
   Stack,
+  Switch,
   Tab,
   Tabs,
   Text,
@@ -34,10 +35,16 @@ const fetching = atom(false)
 const fetchResult = atom<UnderstandOutput | null>(null)
 
 const searchQuery = atom('')
+const platformFilter = atom<'all' | 'bilibili' | 'douyin'>('all')
 const itemsAtom = atom<LibraryItemSummary[]>([])
+const dedupeTip = atom('')
 const selectedRef = atom<string | null>(null)
 const previewAtom = atom<{
+  id: string
   title: string
+  author: string
+  sourceType: string
+  route: string
   path: string
   sourceUrl: string
   view: 'cleaned' | 'digest' | 'raw'
@@ -49,6 +56,7 @@ let searchTimer: ReturnType<typeof setTimeout> | null = null
 
 const readModeAtom = atom<'auto' | 'direct' | 'worker'>('auto')
 const thresholdInputAtom = atom('5000')
+const douyinMatchAtom = atom(true)
 const settingsSavedTip = atom('')
 
 const qrState = atom<{
@@ -59,23 +67,54 @@ const qrState = atom<{
 } | null>(null)
 const busyAuth = atom(false)
 
+function platformLabel(sourceType: string, route?: string): string {
+  if (sourceType === 'bilibili') return 'B站'
+  if (sourceType === 'douyin') return route === 'subtitle' ? '抖音（匹配B站字幕）' : '抖音'
+  return sourceType || '其他'
+}
+
+function itemSubtitle(item: LibraryItemSummary): string {
+  const parts: string[] = []
+  if (item.author) parts.push(item.author)
+  parts.push(platformLabel(item.sourceType, item.route))
+  if (item.wordCount > 0) parts.push(`${item.wordCount} 字`)
+  if (item.hasDigest) parts.push('已有提纯版')
+  return parts.join(' · ')
+}
+
 async function refreshAll(): Promise<void> {
   const [st, lib] = await Promise.all([
     plugin.request('status.get'),
-    plugin.request('library.list', { query: read(searchQuery), limit: 25 })
+    plugin.request('library.list', {
+      query: read(searchQuery),
+      platform: read(platformFilter),
+      limit: 30
+    })
   ])
   set(statusAtom, st)
   set(itemsAtom, lib.items)
   if (st?.settings) {
     set(readModeAtom, st.settings.readMode)
     set(thresholdInputAtom, String(st.settings.workerThresholdChars))
+    set(douyinMatchAtom, st.settings.douyinMatchBilibili !== false)
   }
 }
 
-async function saveReadSettings(nextMode?: 'auto' | 'direct' | 'worker'): Promise<void> {
-  const mode = nextMode || read(readModeAtom)
+async function saveReadSettings(patchOverride?: {
+  readMode?: 'auto' | 'direct' | 'worker'
+  douyinMatchBilibili?: boolean
+}): Promise<void> {
+  const mode = patchOverride?.readMode ?? read(readModeAtom)
+  const matchBili = patchOverride?.douyinMatchBilibili ?? read(douyinMatchAtom)
   const threshold = Number(read(thresholdInputAtom))
-  const patch: { readMode: 'auto' | 'direct' | 'worker'; workerThresholdChars?: number } = { readMode: mode }
+  const patch: {
+    readMode: 'auto' | 'direct' | 'worker'
+    workerThresholdChars?: number
+    douyinMatchBilibili: boolean
+  } = {
+    readMode: mode,
+    douyinMatchBilibili: matchBili
+  }
   if (Number.isFinite(threshold) && threshold >= 500) {
     patch.workerThresholdChars = Math.round(threshold)
   }
@@ -83,7 +122,8 @@ async function saveReadSettings(nextMode?: 'auto' | 'direct' | 'worker'): Promis
   if (res.ok) {
     set(readModeAtom, res.settings.readMode)
     set(thresholdInputAtom, String(res.settings.workerThresholdChars))
-    set(settingsSavedTip, `已保存：超过 ${res.settings.workerThresholdChars} 字时按「${res.settings.readMode}」策略提示 Bot`)
+    set(douyinMatchAtom, res.settings.douyinMatchBilibili)
+    set(settingsSavedTip, `已保存（阈值 ${res.settings.workerThresholdChars} 字）`)
   }
 }
 
@@ -103,9 +143,14 @@ async function runUnderstand(forceAsr = false): Promise<void> {
   }
 }
 
-async function runSearch(nextQuery?: string): Promise<void> {
+async function runSearch(nextQuery?: string, nextPlatform?: 'all' | 'bilibili' | 'douyin'): Promise<void> {
   if (nextQuery !== undefined) set(searchQuery, nextQuery)
-  const lib = await plugin.request('library.list', { query: read(searchQuery), limit: 30 })
+  if (nextPlatform !== undefined) set(platformFilter, nextPlatform)
+  const lib = await plugin.request('library.list', {
+    query: read(searchQuery),
+    platform: read(platformFilter),
+    limit: 30
+  })
   set(itemsAtom, lib.items)
 }
 
@@ -122,7 +167,11 @@ async function openPreview(ref: string, view?: 'cleaned' | 'digest' | 'raw'): Pr
   const res = await plugin.request('library.show', view ? { ref, view } : { ref })
   if (res.ok && res.content !== undefined) {
     set(previewAtom, {
+      id: res.id || ref,
       title: res.title || ref,
+      author: res.author || '',
+      sourceType: res.sourceType || '',
+      route: res.route || '',
       path: res.path || '',
       sourceUrl: res.sourceUrl || '',
       view: res.view || 'cleaned',
@@ -133,15 +182,26 @@ async function openPreview(ref: string, view?: 'cleaned' | 'digest' | 'raw'): Pr
   }
 }
 
+function closePreview(): void {
+  set(selectedRef, null)
+  set(previewAtom, null)
+}
+
 async function removeSelected(): Promise<void> {
   const ref = read(selectedRef)
   if (!ref) return
   const res = await plugin.request('library.remove', { ref })
   if (res.ok) {
-    set(selectedRef, null)
-    set(previewAtom, null)
+    closePreview()
     await refreshAll()
   }
+}
+
+async function runDedupe(): Promise<void> {
+  set(dedupeTip, '正在扫描重复存档…')
+  const res = await plugin.request('library.dedupe')
+  set(dedupeTip, res.message)
+  await refreshAll()
 }
 
 async function startQrLogin(): Promise<void> {
@@ -221,6 +281,7 @@ export default function Panel() {
   const isFetching = read(fetching)
   const lastResult = read(fetchResult)
   const items = read(itemsAtom)
+  const filter = read(platformFilter)
   const preview = read(previewAtom)
   const qr = read(qrState)
   const authBusy = read(busyAuth)
@@ -269,7 +330,7 @@ export default function Panel() {
 
                 {lastResult ? (
                   lastResult.ok ? (
-                    <Callout tone="positive" title={lastResult.title || '抓取完成'}>
+                    <Callout tone="success" title={lastResult.title || '抓取完成'}>
                       <Text size="xs">
                         路线：{lastResult.route} · 字数：{lastResult.chars} · 通道：{lastResult.via}
                       </Text>
@@ -291,84 +352,124 @@ export default function Panel() {
 
           <Tab value="library" label="语义文本库">
             <Box padding="xs">
-              <Stack gap="md">
-                <Input
-                  label="检索文本库"
-                  labelHidden
-                  type="search"
-                  placeholder="输入标题、关键词或 URL 即时筛选…"
-                  value={read(searchQuery)}
-                  onChange={onSearchInput}
-                  onSubmit={() => void runSearch()}
-                />
+              {preview ? (
+                <Stack gap="md">
+                  <Row justify="between" align="center">
+                    <Button variant="ghost" size="sm" onPress={closePreview}>
+                      ← 返回列表
+                    </Button>
+                    <Row gap="xs" align="center">
+                      {preview.sourceUrl ? <Link href={preview.sourceUrl}>原视频</Link> : null}
+                      <Button variant="ghost" tone="danger" size="sm" onPress={() => void removeSelected()}>
+                        删除
+                      </Button>
+                    </Row>
+                  </Row>
 
-                {items.length === 0 ? (
-                  <EmptyState title="暂无匹配存档" description="先去「视频抓取」丢一条链接试试吧" />
-                ) : (
-                  <List label="已归档视频列表">
-                    {items.map((item) => (
-                      <ListItem
-                        key={item.id}
-                        title={item.title}
-                        description={`${item.sourceType} · ${item.wordCount} 字${item.hasDigest ? ' · 已有提纯版' : ''} · ${item.id}`}
-                        current={read(selectedRef) === item.id}
-                        onPress={() => void openPreview(item.id)}
-                      />
-                    ))}
-                  </List>
-                )}
-
-                {preview ? (
-                  <Card title={preview.title} description={`共 ${preview.totalLines} 行 · ${preview.path}`}>
+                  <Card
+                    title={preview.title}
+                    description={[
+                      preview.author,
+                      platformLabel(preview.sourceType, preview.route),
+                      `共 ${preview.totalLines} 行`
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  >
                     <Stack gap="sm">
-                      <Row justify="between" align="center">
-                        <Row gap="xs">
-                          <Button
-                            size="sm"
-                            variant={preview.view === 'cleaned' ? 'solid' : 'outline'}
-                            onPress={() => void openPreview(read(selectedRef) || '', 'cleaned')}
-                          >
-                            清洗后正文
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant={preview.view === 'digest' ? 'solid' : 'outline'}
-                            onPress={() => void openPreview(read(selectedRef) || '', 'digest')}
-                          >
-                            {preview.hasDigest ? '提纯要点 ✓' : '提纯要点'}
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant={preview.view === 'raw' ? 'solid' : 'outline'}
-                            onPress={() => void openPreview(read(selectedRef) || '', 'raw')}
-                          >
-                            原始存档
-                          </Button>
-                        </Row>
-                        <Row gap="xs">
-                          {preview.sourceUrl ? (
-                            <Link href={preview.sourceUrl}>原视频</Link>
-                          ) : null}
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onPress={() => {
-                              set(selectedRef, null)
-                              set(previewAtom, null)
-                            }}
-                          >
-                            收起
-                          </Button>
-                          <Button variant="ghost" tone="danger" size="sm" onPress={() => void removeSelected()}>
-                            删除
-                          </Button>
-                        </Row>
+                      <Row gap="xs">
+                        <Button
+                          size="sm"
+                          variant={preview.view === 'cleaned' ? 'solid' : 'outline'}
+                          onPress={() => void openPreview(preview.id, 'cleaned')}
+                        >
+                          清洗后正文
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant={preview.view === 'digest' ? 'solid' : 'outline'}
+                          onPress={() => void openPreview(preview.id, 'digest')}
+                        >
+                          {preview.hasDigest ? '提纯要点 ✓' : '提纯要点'}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant={preview.view === 'raw' ? 'solid' : 'outline'}
+                          onPress={() => void openPreview(preview.id, 'raw')}
+                        >
+                          原始存档
+                        </Button>
                       </Row>
                       <CodeView code={preview.content} language="markdown" maxHeight="lg" wrap />
+                      <Text muted size="xs">
+                        存档 ID：{preview.id} · {preview.path}
+                      </Text>
                     </Stack>
                   </Card>
-                ) : null}
-              </Stack>
+                </Stack>
+              ) : (
+                <Stack gap="md">
+                  <Input
+                    label="检索文本库"
+                    labelHidden
+                    type="search"
+                    placeholder="输入标题、作者、关键词或 URL 即时筛选…"
+                    value={read(searchQuery)}
+                    onChange={onSearchInput}
+                    onSubmit={() => void runSearch()}
+                  />
+
+                  <Row justify="between" align="center">
+                    <Row gap="xs">
+                      <Button
+                        size="sm"
+                        variant={filter === 'all' ? 'solid' : 'outline'}
+                        onPress={() => void runSearch(undefined, 'all')}
+                      >
+                        全部
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant={filter === 'bilibili' ? 'solid' : 'outline'}
+                        onPress={() => void runSearch(undefined, 'bilibili')}
+                      >
+                        B站
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant={filter === 'douyin' ? 'solid' : 'outline'}
+                        onPress={() => void runSearch(undefined, 'douyin')}
+                      >
+                        抖音
+                      </Button>
+                    </Row>
+                    <Button variant="ghost" size="sm" onPress={() => void runDedupe()}>
+                      清理重复
+                    </Button>
+                  </Row>
+
+                  {read(dedupeTip) ? (
+                    <Callout tone="neutral" title="去重结果">
+                      <Text size="xs">{read(dedupeTip)}</Text>
+                    </Callout>
+                  ) : null}
+
+                  {items.length === 0 ? (
+                    <EmptyState title="暂无匹配存档" description="换个关键词或去「视频抓取」丢一条链接试试吧" />
+                  ) : (
+                    <List label="已归档视频列表">
+                      {items.map((item) => (
+                        <ListItem
+                          key={item.id}
+                          title={item.title}
+                          description={itemSubtitle(item)}
+                          onPress={() => void openPreview(item.id)}
+                        />
+                      ))}
+                    </List>
+                  )}
+                </Stack>
+              )}
             </Box>
           </Tab>
 
@@ -376,8 +477,8 @@ export default function Panel() {
             <Box padding="xs">
               <Stack gap="md">
                 <Card
-                  title="长文读取与提纯策略"
-                  description="控制 MCP 返回给 Bot 的读取建议：超过设定字数时可建议派低成本 Worker 提纯并落盘复用，省去主对话重复读长字幕"
+                  title="长文读取与抓取策略"
+                  description="控制 MCP 返回给 Bot 的读取建议与平台抓取偏好，插件与 MCP 实时共享"
                 >
                   <Stack gap="sm">
                     <Select
@@ -391,7 +492,7 @@ export default function Panel() {
                       onChange={(v) => {
                         const mode = v as 'auto' | 'direct' | 'worker'
                         set(readModeAtom, mode)
-                        void saveReadSettings(mode)
+                        void saveReadSettings({ readMode: mode })
                       }}
                     />
                     <Input
@@ -401,9 +502,17 @@ export default function Panel() {
                       onChange={(v) => set(thresholdInputAtom, v)}
                       onSubmit={() => void saveReadSettings()}
                     />
+                    <Switch
+                      label="抖音视频优先匹配 B 站同款拿完整字幕（更快更准）"
+                      checked={read(douyinMatchAtom)}
+                      onChange={(checked) => {
+                        set(douyinMatchAtom, checked)
+                        void saveReadSettings({ douyinMatchBilibili: checked })
+                      }}
+                    />
                     <Row justify="between" align="center">
                       <Button size="sm" onPress={() => void saveReadSettings()}>
-                        保存阈值设置
+                        保存设置
                       </Button>
                       {read(settingsSavedTip) ? (
                         <Text muted size="xs">{read(settingsSavedTip)}</Text>

@@ -37,8 +37,10 @@ function mapSummary(raw: Record<string, any>, hasDigest: boolean): LibraryItemSu
   return {
     id: String(raw.id || ''),
     title: String(raw.title || '未命名'),
+    author: String(raw.author || ''),
     sourceType: String(raw.source_type || raw.sourceType || '-'),
     sourceUrl: String(raw.source_url || raw.sourceUrl || ''),
+    route: String(raw.route || ''),
     wordCount: Number(raw.word_count ?? raw.wordCount ?? 0),
     ingestedAt: String(raw.ingested_at || raw.ingestedAt || ''),
     path: String(raw.path || raw.relative || ''),
@@ -97,10 +99,32 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('library.list', async (input) => {
     const rt = getRuntime()
     const query = String(input?.query || '').trim()
-    const limit = Math.min(Math.max(Number(input?.limit) || 20, 1), 50)
-    const rows = query ? rt.textlib.find(query, { limit }) || [] : rt.textlib.list({ limit }) || []
+    const platform = input?.platform || 'all'
+    const limit = Math.min(Math.max(Number(input?.limit) || 30, 1), 80)
+    let rows = query ? rt.textlib.find(query, { limit: 80 }) || [] : rt.textlib.list({ limit: 80 }) || []
+    if (platform === 'bilibili' || platform === 'douyin') {
+      rows = rows.filter((row: Record<string, any>) => String(row.source_type || row.sourceType || '') === platform)
+    }
     return {
-      items: rows.map((row: Record<string, any>) => mapSummary(row, Boolean(rt.getDigest(String(row.id || '')))))
+      items: rows
+        .slice(0, limit)
+        .map((row: Record<string, any>) => mapSummary(row, Boolean(rt.getDigest(String(row.id || '')))))
+    }
+  })
+
+  orca.panels.handle('library.dedupe', async () => {
+    const rt = getRuntime()
+    const out = rt.dedupe()
+    if (out.removedCount > 0) {
+      orca.panels.post('library.changed', { itemCount: out.keptCount })
+    }
+    return {
+      ok: true,
+      removedCount: out.removedCount,
+      keptCount: out.keptCount,
+      message: out.removedCount > 0
+        ? `已清理 ${out.removedCount} 条重复存档（已安全移入回收站），当前保留 ${out.keptCount} 条`
+        : `未发现重复存档（共 ${out.keptCount} 条）`
     }
   })
 
@@ -143,7 +167,11 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     return {
       ok: true,
+      id: String(found.entry?.id || ref),
       title: String(found.entry?.title || found.entry?.id || ref),
+      author: String(found.entry?.author || ''),
+      sourceType: String(found.entry?.source_type || ''),
+      route: String(found.entry?.route || ''),
       path: String(activePath),
       sourceUrl: String(found.entry?.source_url || ''),
       view: activeView,

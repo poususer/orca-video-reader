@@ -12,15 +12,17 @@ test('panel renders status, fetches video, and switches to QR auth', async () =>
         textlibRoot: '/tmp/textlib',
         itemCount: 2,
         bridgeFallbackUrl: '',
-        settings: { readMode: 'auto', workerThresholdChars: 5000 }
+        settings: { readMode: 'auto', workerThresholdChars: 5000, douyinMatchBilibili: true }
       }),
       'library.list': () => ({
         items: [
           {
             id: 'tl-1',
             title: '测试视频',
+            author: 'oil欧呦',
             sourceType: 'bilibili',
             sourceUrl: 'https://www.bilibili.com/video/BV1test',
+            route: 'subtitle',
             wordCount: 1200,
             ingestedAt: '2026-12-23T00:00:00Z',
             path: 'items/tl-1.md',

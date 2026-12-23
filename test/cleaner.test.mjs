@@ -6,6 +6,7 @@ import test from "node:test";
 import {
   buildReadStrategy,
   cleanTranscriptMarkdown,
+  dedupeTextlib,
   loadDigest,
   loadUserSettings,
   saveDigest,
@@ -68,9 +69,18 @@ test("cleanTranscriptMarkdown strips Douyin UI noise and sidebar recommendations
 test("settings persistence, digest reuse, and read strategy follow custom threshold", () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vu-cleaner-test-"));
   try {
-    assert.deepEqual(loadUserSettings(tmpDir), { readMode: "auto", workerThresholdChars: 5000 });
-    const updated = saveUserSettings(tmpDir, { readMode: "auto", workerThresholdChars: 3000 });
+    assert.deepEqual(loadUserSettings(tmpDir), {
+      readMode: "auto",
+      workerThresholdChars: 5000,
+      douyinMatchBilibili: true,
+    });
+    const updated = saveUserSettings(tmpDir, {
+      readMode: "auto",
+      workerThresholdChars: 3000,
+      douyinMatchBilibili: false,
+    });
     assert.equal(updated.workerThresholdChars, 3000);
+    assert.equal(updated.douyinMatchBilibili, false);
 
     const s1 = buildReadStrategy(2500, updated, null);
     assert.equal(s1.recommendedReadMode, "direct");
@@ -86,4 +96,45 @@ test("settings persistence, digest reuse, and read strategy follow custom thresh
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test("dedupeTextlib keeps highest quality subtitle over webpage duplicate", () => {
+  const removed = [];
+  const mockItems = [
+    {
+      id: "tl-old-douyin",
+      title: "如何使用 AI 做出顶级的 UI 设计",
+      source_url: "https://www.douyin.com/video/7686768044248452390",
+      route: "webpage",
+      word_count: 2400,
+      ingested_at: "2026-12-22T10:00:00Z",
+    },
+    {
+      id: "tl-best-bili",
+      title: "如何使用 AI 做出顶级的 UI 设计",
+      source_url: "https://www.bilibili.com/video/BV1nbe16SESV",
+      route: "subtitle",
+      word_count: 17033,
+      ingested_at: "2026-12-22T12:00:00Z",
+    },
+    {
+      id: "tl-dup-bili",
+      title: "如何使用 AI 做出顶级的 UI 设计",
+      source_url: "https://www.bilibili.com/video/BV1nbe16SESV?spm_id_from=333",
+      route: "subtitle",
+      word_count: 12000,
+      ingested_at: "2026-12-22T11:00:00Z",
+    },
+  ];
+  const mockTextlib = {
+    list: () => mockItems,
+    remove: (id) => {
+      removed.push(id);
+      return { ok: true, id };
+    },
+  };
+  const res = dedupeTextlib(mockTextlib);
+  assert.equal(res.removedCount, 2);
+  assert.equal(res.keptCount, 1);
+  assert.deepEqual(new Set(removed), new Set(["tl-old-douyin", "tl-dup-bili"]));
 });

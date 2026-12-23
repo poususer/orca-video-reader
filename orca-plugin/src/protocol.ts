@@ -1,8 +1,10 @@
 export interface LibraryItemSummary {
   id: string
   title: string
+  author: string
   sourceType: string
   sourceUrl: string
+  route: string
   wordCount: number
   ingestedAt: string
   path: string
@@ -12,6 +14,7 @@ export interface LibraryItemSummary {
 export interface ReadSettings {
   readMode: 'auto' | 'direct' | 'worker'
   workerThresholdChars: number
+  douyinMatchBilibili: boolean
 }
 
 export interface StatusOutput {
@@ -66,14 +69,18 @@ declare module 'orca' {
       output: UnderstandOutput
     }
     'library.list': {
-      input?: { query?: string; limit?: number }
+      input?: { query?: string; platform?: 'all' | 'bilibili' | 'douyin'; limit?: number }
       output: { items: LibraryItemSummary[] }
     }
     'library.show': {
       input: { ref: string; view?: 'cleaned' | 'digest' | 'raw'; startLine?: number; endLine?: number }
       output: {
         ok: boolean
+        id?: string
         title?: string
+        author?: string
+        sourceType?: string
+        route?: string
         path?: string
         sourceUrl?: string
         view?: 'cleaned' | 'digest' | 'raw'
@@ -82,6 +89,9 @@ declare module 'orca' {
         content?: string
         message?: string
       }
+    }
+    'library.dedupe': {
+      output: { ok: boolean; removedCount: number; keptCount: number; message: string }
     }
     'library.remove': {
       input: { ref: string }

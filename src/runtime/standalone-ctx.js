@@ -9,6 +9,7 @@ import { defaultBiliSessionPath, loadSavedBiliSession } from "./bili-auth.js";
 import {
   buildReadStrategy,
   cleanTranscriptMarkdown,
+  dedupeTextlib,
   loadDigest,
   loadUserSettings,
   saveDigest,
@@ -111,7 +112,9 @@ export function createStandaloneRuntime(overrides = {}) {
     preferSubtitle: true,
     preferAsr: true,
     autoVisual: false,
-    douyinMatchBilibili: true,
+    get douyinMatchBilibili() {
+      return loadUserSettings(dataRoot).douyinMatchBilibili !== false;
+    },
     parallelSearch: false,
     archiveEnabled: true,
     textlibEnabled: true,
@@ -285,6 +288,7 @@ export function createStandaloneRuntime(overrides = {}) {
     getDigest: (id) => loadDigest(textlibRoot, id),
     saveDigest: (id, content) => saveDigest(textlibRoot, id, content),
     cleanMarkdown: (raw, sourceType) => cleanTranscriptMarkdown(raw, sourceType),
+    dedupe: () => dedupeTextlib(engine.textlib),
     understand,
     status,
   };
