@@ -1,8 +1,34 @@
 import { assert, mockHost, mount, test } from 'orca/testing'
 import * as panel from './panel'
 
-test('panel renders status, fetches video, and switches to QR auth', async () => {
-  const host = mockHost({
+function makeHost(removed: string[] = []) {
+  const items = [
+    {
+      id: 'tl-1',
+      title: '测试视频',
+      author: 'oil欧呦',
+      sourceType: 'bilibili',
+      sourceUrl: 'https://www.bilibili.com/video/BV1test',
+      route: 'subtitle',
+      wordCount: 1200,
+      ingestedAt: '2026-12-23T00:00:00Z',
+      path: 'items/tl-1.md',
+      hasDigest: false
+    },
+    {
+      id: 'tl-2',
+      title: '第二条',
+      author: '',
+      sourceType: 'douyin',
+      sourceUrl: '',
+      route: 'asr',
+      wordCount: 300,
+      ingestedAt: '2026-12-23T00:00:00Z',
+      path: 'items/tl-2.md',
+      hasDigest: true
+    }
+  ]
+  return mockHost({
     requests: {
       'status.get': () => ({
         hasBiliCookie: false,
@@ -10,7 +36,7 @@ test('panel renders status, fetches video, and switches to QR auth', async () =>
         biliMid: '',
         ffmpegReady: true,
         textlibRoot: '/tmp/textlib',
-        itemCount: 2,
+        itemCount: items.length,
         bridgeFallbackUrl: '',
         settings: {
           readMode: 'auto',
@@ -20,22 +46,25 @@ test('panel renders status, fetches video, and switches to QR auth', async () =>
           fetchDanmaku: false
         }
       }),
-      'library.list': () => ({
-        items: [
-          {
-            id: 'tl-1',
-            title: '测试视频',
-            author: 'oil欧呦',
-            sourceType: 'bilibili',
-            sourceUrl: 'https://www.bilibili.com/video/BV1test',
-            route: 'subtitle',
-            wordCount: 1200,
-            ingestedAt: '2026-12-23T00:00:00Z',
-            path: 'items/tl-1.md',
-            hasDigest: false
-          }
-        ]
+      'library.list': () => ({ items: items.filter((i) => !removed.includes(i.id)) }),
+      'library.show': ({ ref }) => ({
+        ok: true,
+        id: ref,
+        title: '测试视频',
+        author: 'oil欧呦',
+        sourceType: 'bilibili',
+        route: 'subtitle',
+        path: 'items/tl-1.md',
+        sourceUrl: 'https://www.bilibili.com/video/BV1test',
+        view: 'cleaned',
+        hasDigest: false,
+        totalLines: 12,
+        content: '# 正文\n\n这是清洗后的字幕。'
       }),
+      'library.remove': ({ ref }) => {
+        removed.push(ref)
+        return { ok: true, message: 'removed' }
+      },
       'video.understand': ({ source }) => ({
         ok: true,
         via: 'standalone',
@@ -48,14 +77,104 @@ test('panel renders status, fetches video, and switches to QR auth', async () =>
       'bili.qrStart': () => ({
         ok: true,
         qrcodeKey: 'key-123',
-        qrImageSrc: 'assets/bili-qr-test.png',
+        qrImageSrc: 'assets/bili-qr-1797997591337.png',
         url: 'https://passport.bilibili.com/h5-app/passport/login/scan?navhide=1'
       })
     }
   })
+}
 
+test('fetch tab: button stays disabled until a link is typed, then ingests and offers a jump to the library', async () => {
+  const host = makeHost()
   const view = await mount(panel, { host })
+  const fetchBtn = { type: 'Button', text: '抓取并入库' }
+  assert.ok(view.find(fetchBtn)?.disabled)
+  await view.type({ type: 'Input', label: '视频链接或 BV 号' }, 'BV1xx')
+  assert.equal(view.find(fetchBtn)?.disabled, false)
+  await view.press(fetchBtn)
+  assert.ok(view.find({ type: 'Callout', text: /已抓:BV1xx/ }))
+  assert.ok(view.find({ type: 'Button', text: '去文本库阅读' }))
   assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  assert.deepEqual(view.refusals, [])
+  await view.unmount()
+})
+
+test('library: delete sits on the row itself, asks to confirm inline, then removes', async () => {
+  const removed: string[] = []
+  const host = makeHost(removed)
+  const view = await mount(panel, { host, persisted: { plugin: { tab: 'library' } } })
+  assert.ok(view.find({ type: 'ListItem', label: '测试视频' }))
+  assert.ok(view.find({ type: 'ListItem', label: '第二条' }))
+  const del = { type: 'IconButton', label: '删除存档：测试视频' }
+  assert.ok(view.find(del))
+
+  await view.press(del)
+  assert.ok(view.find({ type: 'Button', text: '确认删除' }))
+  await view.press({ type: 'Button', text: '取消' })
+  assert.equal(view.find({ type: 'Button', text: '确认删除' }), null)
+  assert.deepEqual(removed, [])
+
+  await view.press(del)
+  await view.press({ type: 'Button', text: '确认删除' })
+  assert.deepEqual(removed, ['tl-1'])
+  assert.equal(view.find({ type: 'ListItem', label: '测试视频' }), null)
+  assert.ok(view.find({ type: 'ListItem', label: '第二条' }))
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  await view.unmount()
+})
+
+test('library: platform filter and search run in memory with zero extra IPC', async () => {
+  const host = makeHost()
+  const view = await mount(panel, { host, persisted: { plugin: { tab: 'library' } } })
+  const listCalls = () => host.callsOf('plugin.request').filter((c) => (c as { name?: string }).name === 'library.list' || JSON.stringify(c).includes('library.list')).length
+  const before = listCalls()
+  assert.ok(before >= 1)
+
+  await view.press({ type: 'Button', text: '抖音' })
+  assert.equal(view.find({ type: 'ListItem', label: '测试视频' }), null)
+  assert.ok(view.find({ type: 'ListItem', label: '第二条' }))
+  await view.press({ type: 'Button', text: 'B站' })
+  assert.ok(view.find({ type: 'ListItem', label: '测试视频' }))
+  assert.equal(view.find({ type: 'ListItem', label: '第二条' }), null)
+  await view.press({ type: 'Button', text: '全部' })
+  await view.type({ type: 'Input', label: '检索文本库' }, '欧呦')
+  assert.ok(view.find({ type: 'ListItem', label: '测试视频' }))
+  assert.equal(view.find({ type: 'ListItem', label: '第二条' }), null)
+  await view.type({ type: 'Input', label: '检索文本库' }, 'zzz-none', { replace: true })
+  assert.ok(view.find({ type: 'EmptyState', label: '暂无匹配存档' }))
+
+  assert.equal(listCalls(), before)
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  await view.unmount()
+})
+
+test('library detail: friendly "view original" chip, no raw URL text, no delete in detail', async () => {
+  const host = makeHost()
+  const view = await mount(panel, { host, persisted: { plugin: { tab: 'library' } } })
+  await view.press({ type: 'ListItem', label: '测试视频' })
+  const chip = view.find({ type: 'Link', text: /查看原视频/ })
+  assert.ok(chip)
+  assert.equal(chip.props.href, 'https://www.bilibili.com/video/BV1test')
+  assert.ok(!chip.text.includes('https://'))
+  assert.equal(view.find({ text: /打开原视频/ }), null)
+  assert.equal(view.find({ type: 'Button', text: /删除/ }), null)
+  assert.ok(view.find({ type: 'Button', text: '返回列表' }))
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  await view.unmount()
+})
+
+test('auth tab: generates the QR image and shows status', async () => {
+  const host = makeHost()
+  const view = await mount(panel, { host, persisted: { plugin: { tab: 'auth' } } })
+  await view.press({ type: 'Button', text: '扫码登录' })
+  assert.ok(view.find({ type: 'Image' }))
+  assert.ok(view.find({ type: 'Button', text: '检查扫码状态' }))
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
   assert.deepEqual(view.refusals, [])
   await view.unmount()
 })

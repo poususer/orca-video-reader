@@ -100,15 +100,29 @@ export default function activate(orca: OrcaWorkerApi): void {
     const rt = getRuntime()
     const query = String(input?.query || '').trim()
     const platform = input?.platform || 'all'
-    const limit = Math.min(Math.max(Number(input?.limit) || 30, 1), 80)
-    let rows = query ? rt.textlib.find(query, { limit: 80 }) || [] : rt.textlib.list({ limit: 80 }) || []
+    const limit = Math.min(Math.max(Number(input?.limit) || 200, 1), 500)
+    let rows = query ? rt.textlib.find(query, { limit: 500 }) || [] : rt.textlib.list({ limit: 500 }) || []
     if (platform === 'bilibili' || platform === 'douyin') {
       rows = rows.filter((row: Record<string, any>) => String(row.source_type || row.sourceType || '') === platform)
+    }
+    const digestSet = new Set<string>()
+    try {
+      const digestDir = path.join(rt.status().textlibRoot, 'digests')
+      if (fs.existsSync(digestDir)) {
+        for (const f of fs.readdirSync(digestDir)) {
+          if (f.endsWith('.digest.md')) digestSet.add(f.slice(0, -'.digest.md'.length))
+        }
+      }
+    } catch {
+      // ignore
     }
     return {
       items: rows
         .slice(0, limit)
-        .map((row: Record<string, any>) => mapSummary(row, Boolean(rt.getDigest(String(row.id || '')))))
+        .map((row: Record<string, any>) => {
+          const safeId = String(row.id || '').replace(/[^A-Za-z0-9._-]/g, '-')
+          return mapSummary(row, digestSet.has(safeId))
+        })
     }
   })
 
