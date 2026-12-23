@@ -7,6 +7,7 @@ import {
   CodeView,
   EmptyState,
   Heading,
+  Image,
   Input,
   KeyValue,
   List,
@@ -37,7 +38,7 @@ const previewAtom = atom<{ title: string; path: string; totalLines: number; cont
 
 const qrState = atom<{
   qrcodeKey: string
-  qrText: string
+  qrImageSrc: string
   statusText: string
   tone: 'neutral' | 'accent' | 'positive' | 'warning' | 'danger'
 } | null>(null)
@@ -102,10 +103,10 @@ async function startQrLogin(): Promise<void> {
   set(busyAuth, true)
   try {
     const res = await plugin.request('bili.qrStart')
-    if (!res.ok || !res.qrcodeKey || !res.qrText) {
+    if (!res.ok || !res.qrcodeKey || !res.qrImageSrc) {
       set(qrState, {
         qrcodeKey: '',
-        qrText: '',
+        qrImageSrc: '',
         statusText: res.message || '生成二维码失败',
         tone: 'danger'
       })
@@ -113,7 +114,7 @@ async function startQrLogin(): Promise<void> {
     }
     set(qrState, {
       qrcodeKey: res.qrcodeKey,
-      qrText: res.qrText,
+      qrImageSrc: res.qrImageSrc,
       statusText: '请打开手机 B 站扫码，扫完后点击「检查扫码状态」',
       tone: 'accent'
     })
@@ -131,7 +132,7 @@ async function pollQrLogin(): Promise<void> {
     if (res.status === 'confirmed') {
       set(qrState, {
         qrcodeKey: '',
-        qrText: '',
+        qrImageSrc: '',
         statusText: res.message,
         tone: 'positive'
       })
@@ -308,8 +309,8 @@ export default function Panel() {
                     <Callout tone={qr.tone} title="扫码状态">
                       <Text size="xs">{qr.statusText}</Text>
                     </Callout>
-                    {qr.qrText ? (
-                      <CodeView code={qr.qrText} language="text" label="手机 B 站扫一扫" />
+                    {qr.qrImageSrc ? (
+                      <Image src={qr.qrImageSrc} alt="手机 B 站扫一扫登录二维码" size="lg" fit="contain" rounded />
                     ) : null}
                   </Stack>
                 ) : null}

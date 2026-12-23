@@ -1,9 +1,28 @@
 import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { OrcaWorkerApi } from 'orca/worker'
 import QRCode from 'qrcode'
 import { createStandaloneRuntime } from '../../src/runtime/standalone-ctx.js'
 import { clearBiliSession, createBiliQrLogin, pollBiliQrLogin } from '../../src/runtime/bili-auth.js'
 import type { LibraryItemSummary, StatusOutput } from './protocol'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const PLUGIN_ROOT = path.resolve(__dirname, '..')
+const ASSETS_DIR = path.join(PLUGIN_ROOT, 'assets')
+
+function cleanupOldQrImages() {
+  try {
+    if (!fs.existsSync(ASSETS_DIR)) return
+    for (const f of fs.readdirSync(ASSETS_DIR)) {
+      if (/^bili-qr.*\.png$/i.test(f)) {
+        try { fs.unlinkSync(path.join(ASSETS_DIR, f)) } catch {}
+      }
+    }
+  } catch {
+    // ignore
+  }
+}
 
 let cachedRuntime: ReturnType<typeof createStandaloneRuntime> | null = null
 
@@ -107,8 +126,17 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('bili.qrStart', async () => {
     try {
       const qr = await createBiliQrLogin()
-      const qrText = await QRCode.toString(qr.url, { type: 'utf8', small: true })
-      return { ok: true, qrcodeKey: qr.qrcodeKey, qrText, url: qr.url }
+      fs.mkdirSync(ASSETS_DIR, { recursive: true })
+      cleanupOldQrImages()
+      const filename = `bili-qr-${Date.now()}.png`
+      const pngPath = path.join(ASSETS_DIR, filename)
+      await QRCode.toFile(pngPath, qr.url, {
+        type: 'png',
+        width: 260,
+        margin: 2,
+        color: { dark: '#000000', light: '#FFFFFF' }
+      })
+      return { ok: true, qrcodeKey: qr.qrcodeKey, qrImageSrc: `assets/${filename}`, url: qr.url }
     } catch (e: any) {
       return { ok: false, message: e?.message || '生成二维码失败' }
     }
@@ -118,6 +146,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const rt = getRuntime()
     const res = await pollBiliQrLogin(String(qrcodeKey || '').trim(), rt.sessionPath)
     if (res.status === 'confirmed') {
+      cleanupOldQrImages()
       orca.panels.post('auth.changed', { loggedIn: true, uname: String(res.uname || '') })
     }
     return {

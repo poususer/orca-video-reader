@@ -38,7 +38,7 @@ test('panel renders status, fetches video, and switches to QR auth', async () =>
       'bili.qrStart': () => ({
         ok: true,
         qrcodeKey: 'key-123',
-        qrText: '████\n█  █\n████',
+        qrImageSrc: 'assets/bili-qr-test.png',
         url: 'https://passport.bilibili.com/h5-app/passport/login/scan?navhide=1'
       })
     }

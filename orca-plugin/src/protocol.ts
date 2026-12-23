@@ -33,7 +33,7 @@ export interface UnderstandOutput {
 export interface QrStartOutput {
   ok: boolean
   qrcodeKey?: string
-  qrText?: string
+  qrImageSrc?: string
   url?: string
   message?: string
 }
