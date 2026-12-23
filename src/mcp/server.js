@@ -123,6 +123,37 @@ const TOOLS = [
       properties: {},
     },
   },
+  {
+    name: "video_settings",
+    description:
+      "读取或修改视频理解插件与 MCP 的共享偏好设置（用户可直接用自然语言让 Bot 调整分流字数阈值、是否派 Worker 提纯、抖音是否优先匹配 B 站字幕、是否抓取弹幕/评论区，无需手工操作界面）。不传任何参数时仅返回当前设置。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        readMode: {
+          type: "string",
+          enum: ["auto", "direct", "worker"],
+          description: "长文读取策略：auto（按字数阈值分流）、direct（始终直读）、worker（始终建议派 Worker 提纯）",
+        },
+        workerThresholdChars: {
+          type: "number",
+          description: "自动分流字数阈值（默认 5000，范围 500–100000）",
+        },
+        douyinMatchBilibili: {
+          type: "boolean",
+          description: "抖音视频是否优先匹配 B 站同款获取完整字幕",
+        },
+        fetchComments: {
+          type: "boolean",
+          description: "是否顺带抓取高赞评论区",
+        },
+        fetchDanmaku: {
+          type: "boolean",
+          description: "是否顺带抓取 B 站热门弹幕",
+        },
+      },
+    },
+  },
 ];
 
 const runtime = createStandaloneRuntime();
@@ -151,6 +182,11 @@ async function handleToolCall(name, args = {}) {
   try {
     if (name === "video_status") {
       return textResult(runtime.status());
+    }
+    if (name === "video_settings") {
+      const hasPatch = Object.keys(args || {}).length > 0;
+      const settings = hasPatch ? runtime.updateSettings(args) : runtime.getSettings();
+      return textResult({ ok: true, updated: hasPatch, settings });
     }
     if (name === "video_understand") {
       const out = await runtime.understand(args.source, {

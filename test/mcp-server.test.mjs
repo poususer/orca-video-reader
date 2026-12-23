@@ -85,6 +85,7 @@ test("MCP server supports initialize, tools/list, video_status, and blocks local
       "textlib_save_digest",
       "textlib_remove",
       "video_status",
+      "video_settings",
     ]);
 
     const st = await client.request("tools/call", { name: "video_status", arguments: {} });

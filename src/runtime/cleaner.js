@@ -5,6 +5,8 @@ export const DEFAULT_SETTINGS = {
   readMode: "auto", // "auto" | "direct" | "worker"
   workerThresholdChars: 5000,
   douyinMatchBilibili: true,
+  fetchComments: false,
+  fetchDanmaku: false,
 };
 
 export function settingsFilePath(dataRoot) {
@@ -20,7 +22,9 @@ export function loadUserSettings(dataRoot) {
     const n = Number(raw?.workerThresholdChars);
     const workerThresholdChars = Number.isFinite(n) && n >= 500 && n <= 100000 ? Math.round(n) : DEFAULT_SETTINGS.workerThresholdChars;
     const douyinMatchBilibili = typeof raw?.douyinMatchBilibili === "boolean" ? raw.douyinMatchBilibili : DEFAULT_SETTINGS.douyinMatchBilibili;
-    return { readMode, workerThresholdChars, douyinMatchBilibili };
+    const fetchComments = typeof raw?.fetchComments === "boolean" ? raw.fetchComments : DEFAULT_SETTINGS.fetchComments;
+    const fetchDanmaku = typeof raw?.fetchDanmaku === "boolean" ? raw.fetchDanmaku : DEFAULT_SETTINGS.fetchDanmaku;
+    return { readMode, workerThresholdChars, douyinMatchBilibili, fetchComments, fetchDanmaku };
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
@@ -40,6 +44,12 @@ export function saveUserSettings(dataRoot, patch = {}) {
   }
   if (typeof patch.douyinMatchBilibili === "boolean") {
     next.douyinMatchBilibili = patch.douyinMatchBilibili;
+  }
+  if (typeof patch.fetchComments === "boolean") {
+    next.fetchComments = patch.fetchComments;
+  }
+  if (typeof patch.fetchDanmaku === "boolean") {
+    next.fetchDanmaku = patch.fetchDanmaku;
   }
   const p = settingsFilePath(dataRoot);
   fs.mkdirSync(path.dirname(p), { recursive: true });

@@ -145,9 +145,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     let rawText = ''
     let activePath = found.path
     if (activeView === 'digest') {
-      if (!digest) {
-        rawText = '（尚未生成 AI 提纯要点。你可以让主 Bot 或便宜 Worker 阅读本视频后调用 `textlib_save_digest` 保存复用。）'
-      } else {
+      if (digest) {
         rawText = digest.content
         activePath = digest.path
       }

@@ -374,6 +374,14 @@ function createTextLib(options) {
     }
     return cleaned.slice(0, 140) || "\u672A\u547D\u540D\u5185\u5BB9";
   }
+  function extractBetterAuthor(rawAuthor, text) {
+    const cleaned = compact(rawAuthor);
+    if (cleaned) return cleaned.slice(0, 60);
+    const body = String(text || "");
+    const m = body.match(/发布时间：[^\r\n]+[\r\n]+([^\r\n]{1,40})[\r\n]+(?:粉丝|获赞|关注)/);
+    if (m && m[1]) return compact(m[1]).slice(0, 60);
+    return "";
+  }
   function derive(result, inp, identityHash) {
     const r = result || {};
     const m = r.meta || {};
@@ -390,7 +398,7 @@ function createTextLib(options) {
       source_url: sourceUrl,
       canonical_url: String(m.canonical_url || normalizeUrl(sourceUrl)),
       platform: String(m.platform || inp?.site || sourceType),
-      author: String(m.author || ""),
+      author: extractBetterAuthor(m.author, text),
       created_at: String(m.created_at || m.publishedAt || (/* @__PURE__ */ new Date()).toISOString()),
       ingested_at: (/* @__PURE__ */ new Date()).toISOString(),
       last_accessed_at: (/* @__PURE__ */ new Date()).toISOString(),

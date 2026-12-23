@@ -12,7 +12,13 @@ test('panel renders status, fetches video, and switches to QR auth', async () =>
         textlibRoot: '/tmp/textlib',
         itemCount: 2,
         bridgeFallbackUrl: '',
-        settings: { readMode: 'auto', workerThresholdChars: 5000, douyinMatchBilibili: true }
+        settings: {
+          readMode: 'auto',
+          workerThresholdChars: 5000,
+          douyinMatchBilibili: true,
+          fetchComments: false,
+          fetchDanmaku: false
+        }
       }),
       'library.list': () => ({
         items: [

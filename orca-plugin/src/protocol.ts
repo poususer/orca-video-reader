@@ -15,6 +15,8 @@ export interface ReadSettings {
   readMode: 'auto' | 'direct' | 'worker'
   workerThresholdChars: number
   douyinMatchBilibili: boolean
+  fetchComments: boolean
+  fetchDanmaku: boolean
 }
 
 export interface StatusOutput {

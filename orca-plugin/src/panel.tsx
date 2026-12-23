@@ -6,6 +6,7 @@ import {
   Callout,
   Card,
   CodeView,
+  Collapsible,
   EmptyState,
   Heading,
   Image,
@@ -57,6 +58,8 @@ let searchTimer: ReturnType<typeof setTimeout> | null = null
 const readModeAtom = atom<'auto' | 'direct' | 'worker'>('auto')
 const thresholdInputAtom = atom('5000')
 const douyinMatchAtom = atom(true)
+const fetchCommentsAtom = atom(false)
+const fetchDanmakuAtom = atom(false)
 const settingsSavedTip = atom('')
 
 const qrState = atom<{
@@ -78,7 +81,7 @@ function itemSubtitle(item: LibraryItemSummary): string {
   if (item.author) parts.push(item.author)
   parts.push(platformLabel(item.sourceType, item.route))
   if (item.wordCount > 0) parts.push(`${item.wordCount} 字`)
-  if (item.hasDigest) parts.push('已有提纯版')
+  if (item.hasDigest) parts.push('已有提纯要点')
   return parts.join(' · ')
 }
 
@@ -97,23 +100,33 @@ async function refreshAll(): Promise<void> {
     set(readModeAtom, st.settings.readMode)
     set(thresholdInputAtom, String(st.settings.workerThresholdChars))
     set(douyinMatchAtom, st.settings.douyinMatchBilibili !== false)
+    set(fetchCommentsAtom, st.settings.fetchComments === true)
+    set(fetchDanmakuAtom, st.settings.fetchDanmaku === true)
   }
 }
 
 async function saveReadSettings(patchOverride?: {
   readMode?: 'auto' | 'direct' | 'worker'
   douyinMatchBilibili?: boolean
+  fetchComments?: boolean
+  fetchDanmaku?: boolean
 }): Promise<void> {
   const mode = patchOverride?.readMode ?? read(readModeAtom)
   const matchBili = patchOverride?.douyinMatchBilibili ?? read(douyinMatchAtom)
+  const comments = patchOverride?.fetchComments ?? read(fetchCommentsAtom)
+  const danmaku = patchOverride?.fetchDanmaku ?? read(fetchDanmakuAtom)
   const threshold = Number(read(thresholdInputAtom))
   const patch: {
     readMode: 'auto' | 'direct' | 'worker'
     workerThresholdChars?: number
     douyinMatchBilibili: boolean
+    fetchComments: boolean
+    fetchDanmaku: boolean
   } = {
     readMode: mode,
-    douyinMatchBilibili: matchBili
+    douyinMatchBilibili: matchBili,
+    fetchComments: comments,
+    fetchDanmaku: danmaku
   }
   if (Number.isFinite(threshold) && threshold >= 500) {
     patch.workerThresholdChars = Math.round(threshold)
@@ -123,7 +136,9 @@ async function saveReadSettings(patchOverride?: {
     set(readModeAtom, res.settings.readMode)
     set(thresholdInputAtom, String(res.settings.workerThresholdChars))
     set(douyinMatchAtom, res.settings.douyinMatchBilibili)
-    set(settingsSavedTip, `已保存（阈值 ${res.settings.workerThresholdChars} 字）`)
+    set(fetchCommentsAtom, res.settings.fetchComments)
+    set(fetchDanmakuAtom, res.settings.fetchDanmaku)
+    set(settingsSavedTip, `已保存（分流阈值 ${res.settings.workerThresholdChars} 字）`)
   }
 }
 
@@ -307,7 +322,7 @@ export default function Panel() {
           <Tab value="fetch" label="视频抓取">
             <Box padding="xs">
               <Stack gap="md">
-                <Card title="抓取视频字幕与转写" description="支持 B 站 BV 号/链接、抖音链接或分享口令，抓取结果自动归档至本地语义文本库">
+                <Card title="抓取视频字幕与转写" description="可直接贴链接手动抓，也可以在聊天里把链接发给你的 Bot 自动完成">
                   <Stack gap="md">
                     <Input
                       label="视频链接或 BV 号"
@@ -328,15 +343,77 @@ export default function Panel() {
                   </Stack>
                 </Card>
 
+                <Collapsible
+                  title="抓取与读取设置"
+                  description="默认已调优；不想手动点的话，也可以直接在聊天里对你的 Bot 说来修改"
+                >
+                  <Stack gap="sm">
+                    <Switch
+                      label="抖音视频优先匹配 B 站同款拿完整字幕"
+                      checked={read(douyinMatchAtom)}
+                      onChange={(checked) => {
+                        set(douyinMatchAtom, checked)
+                        void saveReadSettings({ douyinMatchBilibili: checked })
+                      }}
+                    />
+                    <Switch
+                      label="顺带抓取高赞评论区"
+                      checked={read(fetchCommentsAtom)}
+                      onChange={(checked) => {
+                        set(fetchCommentsAtom, checked)
+                        void saveReadSettings({ fetchComments: checked })
+                      }}
+                    />
+                    <Switch
+                      label="顺带抓取 B 站热门弹幕"
+                      checked={read(fetchDanmakuAtom)}
+                      onChange={(checked) => {
+                        set(fetchDanmakuAtom, checked)
+                        void saveReadSettings({ fetchDanmaku: checked })
+                      }}
+                    />
+                    <Separator />
+                    <Select
+                      label="长文读取方式"
+                      value={read(readModeAtom)}
+                      options={[
+                        { value: 'auto', label: '自动分流（推荐：超过阈值由低成本助手提纯复用）' },
+                        { value: 'direct', label: '始终由主 Bot 直接阅读清洗后正文' },
+                        { value: 'worker', label: '始终先提纯要点再复用' }
+                      ]}
+                      onChange={(v) => {
+                        const mode = v as 'auto' | 'direct' | 'worker'
+                        set(readModeAtom, mode)
+                        void saveReadSettings({ readMode: mode })
+                      }}
+                    />
+                    <Input
+                      label="自动分流字数阈值（默认 5000 字）"
+                      placeholder="5000"
+                      value={read(thresholdInputAtom)}
+                      onChange={(v) => set(thresholdInputAtom, v)}
+                      onSubmit={() => void saveReadSettings()}
+                    />
+                    <Row justify="between" align="center">
+                      <Button size="sm" onPress={() => void saveReadSettings()}>
+                        保存阈值
+                      </Button>
+                      {read(settingsSavedTip) ? (
+                        <Text muted size="xs">{read(settingsSavedTip)}</Text>
+                      ) : null}
+                    </Row>
+                  </Stack>
+                </Collapsible>
+
                 {lastResult ? (
                   lastResult.ok ? (
                     <Callout tone="success" title={lastResult.title || '抓取完成'}>
                       <Text size="xs">
-                        路线：{lastResult.route} · 字数：{lastResult.chars} · 通道：{lastResult.via}
+                        路线：{lastResult.route} · 字数：{lastResult.chars}
                       </Text>
                       {lastResult.archivePath ? (
                         <Text muted size="xs">
-                          存档：{lastResult.archivePath}
+                          已入库，可在「语义文本库」查看清洗后正文
                         </Text>
                       ) : null}
                     </Callout>
@@ -358,12 +435,9 @@ export default function Panel() {
                     <Button variant="ghost" size="sm" onPress={closePreview}>
                       ← 返回列表
                     </Button>
-                    <Row gap="xs" align="center">
-                      {preview.sourceUrl ? <Link href={preview.sourceUrl}>原视频</Link> : null}
-                      <Button variant="ghost" tone="danger" size="sm" onPress={() => void removeSelected()}>
-                        删除
-                      </Button>
-                    </Row>
+                    <Button variant="ghost" tone="danger" size="sm" onPress={() => void removeSelected()}>
+                      删除存档
+                    </Button>
                   </Row>
 
                   <Card
@@ -377,33 +451,40 @@ export default function Panel() {
                       .join(' · ')}
                   >
                     <Stack gap="sm">
-                      <Row gap="xs">
-                        <Button
-                          size="sm"
-                          variant={preview.view === 'cleaned' ? 'solid' : 'outline'}
-                          onPress={() => void openPreview(preview.id, 'cleaned')}
-                        >
-                          清洗后正文
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant={preview.view === 'digest' ? 'solid' : 'outline'}
-                          onPress={() => void openPreview(preview.id, 'digest')}
-                        >
-                          {preview.hasDigest ? '提纯要点 ✓' : '提纯要点'}
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant={preview.view === 'raw' ? 'solid' : 'outline'}
-                          onPress={() => void openPreview(preview.id, 'raw')}
-                        >
-                          原始存档
-                        </Button>
-                      </Row>
-                      <CodeView code={preview.content} language="markdown" maxHeight="lg" wrap />
-                      <Text muted size="xs">
-                        存档 ID：{preview.id} · {preview.path}
-                      </Text>
+                      {preview.sourceUrl ? (
+                        <Row justify="between" align="center">
+                          <Link href={preview.sourceUrl}>打开原视频：{preview.sourceUrl}</Link>
+                        </Row>
+                      ) : null}
+
+                      <Tabs
+                        label="正文视图"
+                        value={preview.view}
+                        onChange={(v) => void openPreview(preview.id, v as 'cleaned' | 'digest' | 'raw')}
+                      >
+                        <Tab value="cleaned" label="清洗后正文">
+                          <Box padding="xs">
+                            <CodeView code={preview.content} language="markdown" maxHeight="lg" wrap />
+                          </Box>
+                        </Tab>
+                        <Tab value="digest" label={preview.hasDigest ? '提纯要点 ✓' : '提纯要点'}>
+                          <Box padding="xs">
+                            {preview.hasDigest && preview.content ? (
+                              <CodeView code={preview.content} language="markdown" maxHeight="lg" wrap />
+                            ) : (
+                              <EmptyState
+                                title="还没有提纯要点"
+                                description="在聊天里对你的 Bot 说「帮我总结这条视频并保存要点」，之后打开这里就能直接看浓缩版"
+                              />
+                            )}
+                          </Box>
+                        </Tab>
+                        <Tab value="raw" label="原始存档">
+                          <Box padding="xs">
+                            <CodeView code={preview.content} language="markdown" maxHeight="lg" wrap />
+                          </Box>
+                        </Tab>
+                      </Tabs>
                     </Stack>
                   </Card>
                 </Stack>
@@ -473,54 +554,9 @@ export default function Panel() {
             </Box>
           </Tab>
 
-          <Tab value="auth" label="设置与登录">
+          <Tab value="auth" label="B 站扫码与状态">
             <Box padding="xs">
               <Stack gap="md">
-                <Card
-                  title="长文读取与抓取策略"
-                  description="控制 MCP 返回给 Bot 的读取建议与平台抓取偏好，插件与 MCP 实时共享"
-                >
-                  <Stack gap="sm">
-                    <Select
-                      label="长文处理方式"
-                      value={read(readModeAtom)}
-                      options={[
-                        { value: 'auto', label: '自动分流（推荐：超过阈值建议派 Worker 提纯复用）' },
-                        { value: 'direct', label: '始终由主 Bot 直接读取清洗后正文' },
-                        { value: 'worker', label: '始终建议派 Worker 提纯重点后复用' }
-                      ]}
-                      onChange={(v) => {
-                        const mode = v as 'auto' | 'direct' | 'worker'
-                        set(readModeAtom, mode)
-                        void saveReadSettings({ readMode: mode })
-                      }}
-                    />
-                    <Input
-                      label="自动分流字数阈值（默认 5000 字，范围 500–100000）"
-                      placeholder="5000"
-                      value={read(thresholdInputAtom)}
-                      onChange={(v) => set(thresholdInputAtom, v)}
-                      onSubmit={() => void saveReadSettings()}
-                    />
-                    <Switch
-                      label="抖音视频优先匹配 B 站同款拿完整字幕（更快更准）"
-                      checked={read(douyinMatchAtom)}
-                      onChange={(checked) => {
-                        set(douyinMatchAtom, checked)
-                        void saveReadSettings({ douyinMatchBilibili: checked })
-                      }}
-                    />
-                    <Row justify="between" align="center">
-                      <Button size="sm" onPress={() => void saveReadSettings()}>
-                        保存设置
-                      </Button>
-                      {read(settingsSavedTip) ? (
-                        <Text muted size="xs">{read(settingsSavedTip)}</Text>
-                      ) : null}
-                    </Row>
-                  </Stack>
-                </Card>
-
                 <Card title="B 站登录态" description="扫码后凭证仅保存在本机私有目录，MCP 与插件共享">
                   <Stack gap="sm">
                     <Row gap="sm">

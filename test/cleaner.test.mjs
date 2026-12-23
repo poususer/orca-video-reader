@@ -73,14 +73,20 @@ test("settings persistence, digest reuse, and read strategy follow custom thresh
       readMode: "auto",
       workerThresholdChars: 5000,
       douyinMatchBilibili: true,
+      fetchComments: false,
+      fetchDanmaku: false,
     });
     const updated = saveUserSettings(tmpDir, {
       readMode: "auto",
       workerThresholdChars: 3000,
       douyinMatchBilibili: false,
+      fetchComments: true,
+      fetchDanmaku: true,
     });
     assert.equal(updated.workerThresholdChars, 3000);
     assert.equal(updated.douyinMatchBilibili, false);
+    assert.equal(updated.fetchComments, true);
+    assert.equal(updated.fetchDanmaku, true);
 
     const s1 = buildReadStrategy(2500, updated, null);
     assert.equal(s1.recommendedReadMode, "direct");
