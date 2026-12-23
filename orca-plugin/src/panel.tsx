@@ -16,6 +16,7 @@ import {
   plugin,
   read,
   Row,
+  Select,
   Separator,
   set,
   Stack,
@@ -35,8 +36,20 @@ const fetchResult = atom<UnderstandOutput | null>(null)
 const searchQuery = atom('')
 const itemsAtom = atom<LibraryItemSummary[]>([])
 const selectedRef = atom<string | null>(null)
-const previewAtom = atom<{ title: string; path: string; sourceUrl: string; totalLines: number; content: string } | null>(null)
+const previewAtom = atom<{
+  title: string
+  path: string
+  sourceUrl: string
+  view: 'cleaned' | 'digest' | 'raw'
+  hasDigest: boolean
+  totalLines: number
+  content: string
+} | null>(null)
 let searchTimer: ReturnType<typeof setTimeout> | null = null
+
+const readModeAtom = atom<'auto' | 'direct' | 'worker'>('auto')
+const thresholdInputAtom = atom('5000')
+const settingsSavedTip = atom('')
 
 const qrState = atom<{
   qrcodeKey: string
@@ -53,6 +66,25 @@ async function refreshAll(): Promise<void> {
   ])
   set(statusAtom, st)
   set(itemsAtom, lib.items)
+  if (st?.settings) {
+    set(readModeAtom, st.settings.readMode)
+    set(thresholdInputAtom, String(st.settings.workerThresholdChars))
+  }
+}
+
+async function saveReadSettings(nextMode?: 'auto' | 'direct' | 'worker'): Promise<void> {
+  const mode = nextMode || read(readModeAtom)
+  const threshold = Number(read(thresholdInputAtom))
+  const patch: { readMode: 'auto' | 'direct' | 'worker'; workerThresholdChars?: number } = { readMode: mode }
+  if (Number.isFinite(threshold) && threshold >= 500) {
+    patch.workerThresholdChars = Math.round(threshold)
+  }
+  const res = await plugin.request('settings.update', patch)
+  if (res.ok) {
+    set(readModeAtom, res.settings.readMode)
+    set(thresholdInputAtom, String(res.settings.workerThresholdChars))
+    set(settingsSavedTip, `已保存：超过 ${res.settings.workerThresholdChars} 字时按「${res.settings.readMode}」策略提示 Bot`)
+  }
 }
 
 async function runUnderstand(forceAsr = false): Promise<void> {
@@ -85,14 +117,16 @@ function onSearchInput(nextQuery: string): void {
   }, 150)
 }
 
-async function openPreview(ref: string): Promise<void> {
+async function openPreview(ref: string, view?: 'cleaned' | 'digest' | 'raw'): Promise<void> {
   set(selectedRef, ref)
-  const res = await plugin.request('library.show', { ref })
+  const res = await plugin.request('library.show', view ? { ref, view } : { ref })
   if (res.ok && res.content !== undefined) {
     set(previewAtom, {
       title: res.title || ref,
       path: res.path || '',
       sourceUrl: res.sourceUrl || '',
+      view: res.view || 'cleaned',
+      hasDigest: Boolean(res.hasDigest),
       totalLines: res.totalLines || 0,
       content: res.content
     })
@@ -276,7 +310,7 @@ export default function Panel() {
                       <ListItem
                         key={item.id}
                         title={item.title}
-                        description={`${item.sourceType} · ${item.wordCount} 字 · ${item.id}`}
+                        description={`${item.sourceType} · ${item.wordCount} 字${item.hasDigest ? ' · 已有提纯版' : ''} · ${item.id}`}
                         current={read(selectedRef) === item.id}
                         onPress={() => void openPreview(item.id)}
                       />
@@ -285,15 +319,36 @@ export default function Panel() {
                 )}
 
                 {preview ? (
-                  <Card title={preview.title} description={`完整原文 · 共 ${preview.totalLines} 行 · ${preview.path}`}>
+                  <Card title={preview.title} description={`共 ${preview.totalLines} 行 · ${preview.path}`}>
                     <Stack gap="sm">
                       <Row justify="between" align="center">
-                        {preview.sourceUrl ? (
-                          <Link href={preview.sourceUrl}>打开原视频链接</Link>
-                        ) : (
-                          <Text muted size="xs">本地存档原文</Text>
-                        )}
                         <Row gap="xs">
+                          <Button
+                            size="sm"
+                            variant={preview.view === 'cleaned' ? 'solid' : 'outline'}
+                            onPress={() => void openPreview(read(selectedRef) || '', 'cleaned')}
+                          >
+                            清洗后正文
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant={preview.view === 'digest' ? 'solid' : 'outline'}
+                            onPress={() => void openPreview(read(selectedRef) || '', 'digest')}
+                          >
+                            {preview.hasDigest ? '提纯要点 ✓' : '提纯要点'}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant={preview.view === 'raw' ? 'solid' : 'outline'}
+                            onPress={() => void openPreview(read(selectedRef) || '', 'raw')}
+                          >
+                            原始存档
+                          </Button>
+                        </Row>
+                        <Row gap="xs">
+                          {preview.sourceUrl ? (
+                            <Link href={preview.sourceUrl}>原视频</Link>
+                          ) : null}
                           <Button
                             variant="ghost"
                             size="sm"
@@ -302,10 +357,10 @@ export default function Panel() {
                               set(previewAtom, null)
                             }}
                           >
-                            收起原文
+                            收起
                           </Button>
                           <Button variant="ghost" tone="danger" size="sm" onPress={() => void removeSelected()}>
-                            移入回收站
+                            删除
                           </Button>
                         </Row>
                       </Row>
@@ -317,9 +372,46 @@ export default function Panel() {
             </Box>
           </Tab>
 
-          <Tab value="auth" label="B 站扫码与状态">
+          <Tab value="auth" label="设置与登录">
             <Box padding="xs">
               <Stack gap="md">
+                <Card
+                  title="长文读取与提纯策略"
+                  description="控制 MCP 返回给 Bot 的读取建议：超过设定字数时可建议派低成本 Worker 提纯并落盘复用，省去主对话重复读长字幕"
+                >
+                  <Stack gap="sm">
+                    <Select
+                      label="长文处理方式"
+                      value={read(readModeAtom)}
+                      options={[
+                        { value: 'auto', label: '自动分流（推荐：超过阈值建议派 Worker 提纯复用）' },
+                        { value: 'direct', label: '始终由主 Bot 直接读取清洗后正文' },
+                        { value: 'worker', label: '始终建议派 Worker 提纯重点后复用' }
+                      ]}
+                      onChange={(v) => {
+                        const mode = v as 'auto' | 'direct' | 'worker'
+                        set(readModeAtom, mode)
+                        void saveReadSettings(mode)
+                      }}
+                    />
+                    <Input
+                      label="自动分流字数阈值（默认 5000 字，范围 500–100000）"
+                      placeholder="5000"
+                      value={read(thresholdInputAtom)}
+                      onChange={(v) => set(thresholdInputAtom, v)}
+                      onSubmit={() => void saveReadSettings()}
+                    />
+                    <Row justify="between" align="center">
+                      <Button size="sm" onPress={() => void saveReadSettings()}>
+                        保存阈值设置
+                      </Button>
+                      {read(settingsSavedTip) ? (
+                        <Text muted size="xs">{read(settingsSavedTip)}</Text>
+                      ) : null}
+                    </Row>
+                  </Stack>
+                </Card>
+
                 <Card title="B 站登录态" description="扫码后凭证仅保存在本机私有目录，MCP 与插件共享">
                   <Stack gap="sm">
                     <Row gap="sm">

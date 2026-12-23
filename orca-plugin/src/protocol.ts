@@ -6,6 +6,12 @@ export interface LibraryItemSummary {
   wordCount: number
   ingestedAt: string
   path: string
+  hasDigest: boolean
+}
+
+export interface ReadSettings {
+  readMode: 'auto' | 'direct' | 'worker'
+  workerThresholdChars: number
 }
 
 export interface StatusOutput {
@@ -16,6 +22,7 @@ export interface StatusOutput {
   textlibRoot: string
   itemCount: number
   bridgeFallbackUrl: string
+  settings: ReadSettings
 }
 
 export interface UnderstandOutput {
@@ -27,6 +34,8 @@ export interface UnderstandOutput {
   chars?: number
   archiveId?: string
   archivePath?: string
+  recommendedReadMode?: string
+  guidance?: string
   message?: string
 }
 
@@ -48,6 +57,10 @@ export interface QrPollOutput {
 declare module 'orca' {
   interface PluginRequests {
     'status.get': { output: StatusOutput }
+    'settings.update': {
+      input: Partial<ReadSettings>
+      output: { ok: boolean; settings: ReadSettings }
+    }
     'video.understand': {
       input: { source: string; forceAsr?: boolean }
       output: UnderstandOutput
@@ -57,8 +70,18 @@ declare module 'orca' {
       output: { items: LibraryItemSummary[] }
     }
     'library.show': {
-      input: { ref: string; startLine?: number; endLine?: number }
-      output: { ok: boolean; title?: string; path?: string; sourceUrl?: string; totalLines?: number; content?: string; message?: string }
+      input: { ref: string; view?: 'cleaned' | 'digest' | 'raw'; startLine?: number; endLine?: number }
+      output: {
+        ok: boolean
+        title?: string
+        path?: string
+        sourceUrl?: string
+        view?: 'cleaned' | 'digest' | 'raw'
+        hasDigest?: boolean
+        totalLines?: number
+        content?: string
+        message?: string
+      }
     }
     'library.remove': {
       input: { ref: string }

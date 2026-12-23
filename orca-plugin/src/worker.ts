@@ -33,7 +33,7 @@ function getRuntime() {
   return cachedRuntime
 }
 
-function mapSummary(raw: Record<string, any>): LibraryItemSummary {
+function mapSummary(raw: Record<string, any>, hasDigest: boolean): LibraryItemSummary {
   return {
     id: String(raw.id || ''),
     title: String(raw.title || '未命名'),
@@ -41,7 +41,8 @@ function mapSummary(raw: Record<string, any>): LibraryItemSummary {
     sourceUrl: String(raw.source_url || raw.sourceUrl || ''),
     wordCount: Number(raw.word_count ?? raw.wordCount ?? 0),
     ingestedAt: String(raw.ingested_at || raw.ingestedAt || ''),
-    path: String(raw.path || raw.relative || '')
+    path: String(raw.path || raw.relative || ''),
+    hasDigest
   }
 }
 
@@ -57,8 +58,15 @@ export default function activate(orca: OrcaWorkerApi): void {
       ffmpegReady: Boolean(st.ffmpeg),
       textlibRoot: String(st.textlibRoot || ''),
       itemCount: count,
-      bridgeFallbackUrl: String(st.bridgeFallbackUrl || '')
+      bridgeFallbackUrl: String(st.bridgeFallbackUrl || ''),
+      settings: st.settings as StatusOutput['settings']
     }
+  })
+
+  orca.panels.handle('settings.update', async (patch) => {
+    const rt = getRuntime()
+    const next = rt.updateSettings(patch || {})
+    return { ok: true, settings: next as StatusOutput['settings'] }
   })
 
   orca.panels.handle('video.understand', async ({ source, forceAsr }) => {
@@ -77,7 +85,9 @@ export default function activate(orca: OrcaWorkerApi): void {
         route: String(r.route || ''),
         chars: Number(r.chars || 0),
         archiveId: r.archive?.id || '',
-        archivePath: r.archive?.path || ''
+        archivePath: r.archive?.path || '',
+        recommendedReadMode: r.readStrategy?.recommendedReadMode || '',
+        guidance: r.readStrategy?.guidance || ''
       }
     } catch (e: any) {
       return { ok: false, message: e?.message || '视频理解失败' }
@@ -89,16 +99,40 @@ export default function activate(orca: OrcaWorkerApi): void {
     const query = String(input?.query || '').trim()
     const limit = Math.min(Math.max(Number(input?.limit) || 20, 1), 50)
     const rows = query ? rt.textlib.find(query, { limit }) || [] : rt.textlib.list({ limit }) || []
-    return { items: rows.map((row: Record<string, any>) => mapSummary(row)) }
+    return {
+      items: rows.map((row: Record<string, any>) => mapSummary(row, Boolean(rt.getDigest(String(row.id || '')))))
+    }
   })
 
-  orca.panels.handle('library.show', async ({ ref, startLine, endLine }) => {
+  orca.panels.handle('library.show', async ({ ref, view, startLine, endLine }) => {
     const rt = getRuntime()
     const found = rt.textlib.show(String(ref || '').trim())
     if (!found || !found.path || !fs.existsSync(found.path)) {
       return { ok: false, message: '未找到对应存档文件' }
     }
-    const rawText = String(found.body || found.text || '')
+    const digest = rt.getDigest(found.entry.id)
+    const activeView: 'cleaned' | 'digest' | 'raw' =
+      view === 'digest' || view === 'raw' || view === 'cleaned'
+        ? view
+        : digest
+          ? 'digest'
+          : 'cleaned'
+
+    let rawText = ''
+    let activePath = found.path
+    if (activeView === 'digest') {
+      if (!digest) {
+        rawText = '（尚未生成 AI 提纯要点。你可以让主 Bot 或便宜 Worker 阅读本视频后调用 `textlib_save_digest` 保存复用。）'
+      } else {
+        rawText = digest.content
+        activePath = digest.path
+      }
+    } else if (activeView === 'cleaned') {
+      rawText = rt.cleanMarkdown(found.text, found.entry.source_type)
+    } else {
+      rawText = String(found.text || '')
+    }
+
     const lines = rawText.split(/\r?\n/)
     const hasRange = Number(startLine) > 0 || Number(endLine) > 0
     let content = rawText
@@ -110,8 +144,10 @@ export default function activate(orca: OrcaWorkerApi): void {
     return {
       ok: true,
       title: String(found.entry?.title || found.entry?.id || ref),
-      path: String(found.path),
+      path: String(activePath),
       sourceUrl: String(found.entry?.source_url || ''),
+      view: activeView,
+      hasDigest: Boolean(digest),
       totalLines: lines.length,
       content
     }

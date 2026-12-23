@@ -11,7 +11,8 @@ test('panel renders status, fetches video, and switches to QR auth', async () =>
         ffmpegReady: true,
         textlibRoot: '/tmp/textlib',
         itemCount: 2,
-        bridgeFallbackUrl: ''
+        bridgeFallbackUrl: '',
+        settings: { readMode: 'auto', workerThresholdChars: 5000 }
       }),
       'library.list': () => ({
         items: [
@@ -22,7 +23,8 @@ test('panel renders status, fetches video, and switches to QR auth', async () =>
             sourceUrl: 'https://www.bilibili.com/video/BV1test',
             wordCount: 1200,
             ingestedAt: '2026-12-23T00:00:00Z',
-            path: 'items/tl-1.md'
+            path: 'items/tl-1.md',
+            hasDigest: false
           }
         ]
       }),

@@ -335,12 +335,10 @@ function createTextLib(options) {
       "",
       `# ${meta.title || "\u672A\u547D\u540D\u5185\u5BB9"}`,
       "",
-      "## \u4E00\u53E5\u8BDD",
-      meta.summary || "\uFF08\u65E0\u6458\u8981\uFF09",
-      "",
-      "## \u5173\u952E\u7ED3\u8BBA",
-      ...(meta.key_points || []).length ? (meta.key_points || []).map((v) => `- ${v}`) : ["- \uFF08\u672A\u63D0\u53D6\u5230\u660E\u786E\u7ED3\u8BBA\uFF09"],
-      "",
+      ...(meta.summary && !/^\[00:0[0-9]\]/.test(String(meta.summary).trim()) ? ["## \u4E00\u53E5\u8BDD", meta.summary, ""] : []),
+      ...(Array.isArray(meta.key_points) && meta.key_points.length && !meta.key_points.every((v) => /^\[00:0[0-9]\]/.test(String(v).trim()))
+        ? ["## \u5173\u952E\u7ED3\u8BBA", ...meta.key_points.map((v) => `- ${v}`), ""]
+        : []),
       "## \u6B63\u6587 / \u5B57\u5E55",
       meta.text || "\uFF08\u672A\u62FF\u5230\u6B63\u6587\u6216\u5B57\u5E55\uFF09",
       "",

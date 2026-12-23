@@ -82,6 +82,7 @@ test("MCP server supports initialize, tools/list, video_status, and blocks local
       "video_understand",
       "textlib_find",
       "textlib_show",
+      "textlib_save_digest",
       "textlib_remove",
       "video_status",
     ]);

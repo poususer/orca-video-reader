@@ -53,13 +53,18 @@ const TOOLS = [
   {
     name: "textlib_show",
     description:
-      "按存档 ID、文件名或 URL 读取本地文本库条目的指定行区间（支持稀疏注意力局部精读，默认读取前 120 行）。",
+      "按存档 ID、文件名或 URL 读取本地文本库条目。默认返回零成本清洗后的可读正文（view='cleaned'）；若已有提纯版可选 view='digest' 直接读取复用，或 view='raw' 查看原始存档，并支持按 startLine/endLine 局部精读。",
     inputSchema: {
       type: "object",
       properties: {
         ref: {
           type: "string",
           description: "存档 ID（如 tl-20261223-...）、文件名或原文 URL",
+        },
+        view: {
+          type: "string",
+          enum: ["cleaned", "digest", "raw"],
+          description: "查看视图：cleaned（默认，零成本清洗去噪并合并分段）、digest（已保存的 AI 提纯重点）、raw（原始存档）",
         },
         startLine: {
           type: "number",
@@ -71,6 +76,25 @@ const TOOLS = [
         },
       },
       required: ["ref"],
+    },
+  },
+  {
+    name: "textlib_save_digest",
+    description:
+      "为指定视频存档保存一份 AI 提纯后的重点总结与时间戳索引（单独存为可复用的 digest 文件，不修改只读原文），供后续所有会话与 Bot 直接复用省 Token。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ref: {
+          type: "string",
+          description: "存档 ID、文件名或原文 URL",
+        },
+        digest: {
+          type: "string",
+          description: "提纯后的 Markdown 内容（建议包含：一句话总结、核心要点与对应时间戳/行号索引）",
+        },
+      },
+      required: ["ref", "digest"],
     },
   },
   {
@@ -159,7 +183,22 @@ async function handleToolCall(name, args = {}) {
       if (!found || !found.path || !fs.existsSync(found.path)) {
         return textResult(`未找到存档：${ref}`, true);
       }
-      const lines = String(found.text || "").split(/\r?\n/);
+      const view = ["cleaned", "digest", "raw"].includes(args.view) ? args.view : "cleaned";
+      let contentText = "";
+      let activePath = found.path;
+      if (view === "digest") {
+        const d = runtime.getDigest(found.entry.id);
+        if (!d) {
+          return textResult(`该存档尚无已保存的提纯版（${found.entry.id}），可先用 view="cleaned" 阅读或派 Worker 提纯后调用 textlib_save_digest 保存复用。`, true);
+        }
+        contentText = d.content;
+        activePath = d.path;
+      } else if (view === "cleaned") {
+        contentText = runtime.cleanMarkdown(found.text, found.entry.source_type);
+      } else {
+        contentText = String(found.text || "");
+      }
+      const lines = contentText.split(/\r?\n/);
       const start = Math.max(1, Number(args.startLine) || 1);
       const end = Math.min(lines.length, Number(args.endLine) || start + 119);
       const slice = lines
@@ -167,8 +206,17 @@ async function handleToolCall(name, args = {}) {
         .map((l, idx) => `${start + idx}: ${l}`)
         .join("\n");
       return textResult(
-        `# ${found.entry.title} (${found.entry.id})\nPath: ${found.path}\nLines: ${start}-${end} / ${lines.length}\n\n${slice}`
+        `# ${found.entry.title} (${found.entry.id}) [${view}]\nPath: ${activePath}\nLines: ${start}-${end} / ${lines.length}\n\n${slice}`
       );
+    }
+    if (name === "textlib_save_digest") {
+      const ref = String(args.ref || "").trim();
+      const digest = String(args.digest || "").trim();
+      if (!ref || !digest) return textResult("缺少 ref 或 digest 参数", true);
+      const found = runtime.textlib.show(ref);
+      if (!found) return textResult(`未找到存档：${ref}`, true);
+      const saved = runtime.saveDigest(found.entry.id, digest);
+      return textResult({ ok: true, ...saved });
     }
     if (name === "textlib_remove") {
       const ref = String(args.ref || "").trim();

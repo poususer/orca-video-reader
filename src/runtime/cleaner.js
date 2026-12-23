@@ -1,0 +1,236 @@
+import fs from "node:fs";
+import path from "node:path";
+
+export const DEFAULT_SETTINGS = {
+  readMode: "auto", // "auto" | "direct" | "worker"
+  workerThresholdChars: 5000,
+};
+
+export function settingsFilePath(dataRoot) {
+  return path.join(dataRoot, "settings.json");
+}
+
+export function loadUserSettings(dataRoot) {
+  try {
+    const p = settingsFilePath(dataRoot);
+    if (!fs.existsSync(p)) return { ...DEFAULT_SETTINGS };
+    const raw = JSON.parse(fs.readFileSync(p, "utf8"));
+    const readMode = ["auto", "direct", "worker"].includes(raw?.readMode) ? raw.readMode : DEFAULT_SETTINGS.readMode;
+    const n = Number(raw?.workerThresholdChars);
+    const workerThresholdChars = Number.isFinite(n) && n >= 500 && n <= 100000 ? Math.round(n) : DEFAULT_SETTINGS.workerThresholdChars;
+    return { readMode, workerThresholdChars };
+  } catch {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+
+export function saveUserSettings(dataRoot, patch = {}) {
+  const current = loadUserSettings(dataRoot);
+  const next = { ...current };
+  if (patch.readMode && ["auto", "direct", "worker"].includes(patch.readMode)) {
+    next.readMode = patch.readMode;
+  }
+  if (patch.workerThresholdChars !== undefined) {
+    const n = Number(patch.workerThresholdChars);
+    if (Number.isFinite(n) && n >= 500 && n <= 100000) {
+      next.workerThresholdChars = Math.round(n);
+    }
+  }
+  const p = settingsFilePath(dataRoot);
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  fs.writeFileSync(p, JSON.stringify(next, null, 2) + "\n", "utf8");
+  return next;
+}
+
+export function digestFilePath(textlibRoot, id) {
+  const safe = String(id || "").replace(/[^A-Za-z0-9._-]/g, "-");
+  return path.join(textlibRoot, "digests", `${safe}.digest.md`);
+}
+
+export function loadDigest(textlibRoot, id) {
+  if (!textlibRoot || !id) return null;
+  const p = digestFilePath(textlibRoot, id);
+  if (!fs.existsSync(p)) return null;
+  return {
+    path: p,
+    content: fs.readFileSync(p, "utf8"),
+  };
+}
+
+export function saveDigest(textlibRoot, id, content) {
+  if (!textlibRoot || !id) throw new Error("缺少 textlibRoot 或 id");
+  const text = String(content || "").trim();
+  if (!text) throw new Error("提纯内容不能为空");
+  const p = digestFilePath(textlibRoot, id);
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  fs.writeFileSync(p, text + "\n", "utf8");
+  return { id, path: p, chars: text.length };
+}
+
+function parseTimestampSec(ts) {
+  const parts = String(ts || "").split(":").map((n) => Number(n));
+  if (parts.some((n) => !Number.isFinite(n))) return null;
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  return null;
+}
+
+/**
+ * 零成本确定性清洗：
+ * 1) 剥离旧存档里用前 4 行口水充数的伪「一句话 / 关键结论」段落；
+ * 2) 将 B 站碎成一字一行的 [mm:ss] 字幕合并为每 ~30 秒一段的可读自然段；
+ * 3) 剥离抖音网页抓取混入的侧边栏推荐视频与 UI 按钮噪音。
+ */
+export function cleanTranscriptMarkdown(rawMarkdown, sourceType = "") {
+  let body = String(rawMarkdown || "");
+  // Strip YAML frontmatter if present
+  body = body.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n*/, "");
+  // Strip placeholder fake summary/key_points sections that merely copy "[00:00]" lines
+  body = body.replace(/## 一句话\r?\n\[00:0[0-9]\][\s\S]*?(?=\r?\n## )/g, "");
+  body = body.replace(/## 关键结论\r?\n(?:- \[00:0[0-9]\][^\r\n]*\r?\n)+/g, "");
+
+  const lines = body.split(/\r?\n/);
+
+  // Detect Douyin webpage noise and strip sidebar recommendations + UI labels
+  const isDouyinWeb =
+    sourceType === "douyin" ||
+    lines.some((l) => l.trim() === "开启读屏标签" || l.trim() === "页面文字：开启读屏标签");
+
+  if (isDouyinWeb) {
+    const noiseExact = new Set([
+      "开启读屏标签",
+      "页面文字：开启读屏标签",
+      "读屏标签已关闭",
+      "精选",
+      "推荐",
+      "AI抖音",
+      "关注",
+      "朋友",
+      "我的",
+      "直播",
+      "放映厅",
+      "短剧",
+      "小游戏",
+      "搜索",
+      "更多",
+      "壁纸",
+      "通知",
+      "消息",
+      "投稿",
+      "登录",
+      "00:00 / 00:00",
+      "下一章",
+      "因浏览器限制，当前为静音",
+      "打开声音",
+      "倍速",
+      "智能",
+      "清屏",
+      "连播",
+      "个人观点，仅供参考",
+      "作者声明：个人观点，仅供参考",
+      "内容由AI生成",
+      "展开",
+      "举报",
+      "分享",
+      "回复",
+      "点击加载更多",
+      "请先登录后发表评论",
+      "...",
+    ]);
+    const cleanedLines = [];
+    let inSidebarRecommend = false;
+    for (const line of lines) {
+      const t = line.trim();
+      if (t === "推荐视频") {
+        inSidebarRecommend = true;
+        continue;
+      }
+      if (inSidebarRecommend && (t === "全部评论" || t.startsWith("## "))) {
+        inSidebarRecommend = false;
+        if (t === "全部评论") continue;
+      }
+      if (inSidebarRecommend) continue;
+      if (noiseExact.has(t)) continue;
+      if (/^展开\d+条回复$/.test(t)) continue;
+      if (/^\d+$/.test(t)) continue;
+      cleanedLines.push(line);
+    }
+    return cleanedLines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  }
+
+  // Merge fragmented timestamped subtitle lines ("[00:02] 大家好") into readable ~30s paragraphs
+  const out = [];
+  let paraStartTs = null;
+  let paraStartSec = null;
+  let paraChunks = [];
+
+  const flushPara = () => {
+    if (!paraChunks.length) return;
+    const joined = paraChunks.join(" ").replace(/\s+/g, " ").trim();
+    if (joined) {
+      out.push(paraStartTs ? `[${paraStartTs}] ${joined}` : joined);
+    }
+    paraStartTs = null;
+    paraStartSec = null;
+    paraChunks = [];
+  };
+
+  for (const line of lines) {
+    const m = line.match(/^\[(\d{2}:\d{2}(?::\d{2})?)\]\s*(.+)$/);
+    if (!m) {
+      flushPara();
+      out.push(line);
+      continue;
+    }
+    const ts = m[1];
+    const sec = parseTimestampSec(ts);
+    const text = m[2].trim();
+    if (!text) continue;
+
+    if (paraStartTs === null) {
+      paraStartTs = ts;
+      paraStartSec = sec;
+      paraChunks.push(text);
+    } else {
+      const elapsed = sec !== null && paraStartSec !== null ? sec - paraStartSec : 0;
+      const currentLen = paraChunks.reduce((acc, s) => acc + s.length, 0);
+      if (elapsed >= 35 || currentLen >= 220) {
+        flushPara();
+        paraStartTs = ts;
+        paraStartSec = sec;
+      }
+      paraChunks.push(text);
+    }
+  }
+  flushPara();
+
+  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+export function buildReadStrategy(chars, settings, digestInfo) {
+  if (digestInfo) {
+    return {
+      recommendedReadMode: "use_digest",
+      hasDigest: true,
+      digestPath: digestInfo.path,
+      guidance: `已存在复用提纯版（${digestInfo.path}），请直接读取提纯版；仅需核对精确原话时再按行号局部读取原文。`,
+    };
+  }
+  const threshold = Number(settings?.workerThresholdChars) || DEFAULT_SETTINGS.workerThresholdChars;
+  const mode = settings?.readMode || DEFAULT_SETTINGS.readMode;
+  const shouldDelegate = mode === "worker" || (mode === "auto" && chars > threshold);
+  if (shouldDelegate) {
+    return {
+      recommendedReadMode: "delegate_worker_digest",
+      hasDigest: false,
+      digestPath: null,
+      guidance: `正文约 ${chars} 字（已超过设定阈值 ${threshold} 字），建议先派低成本/免费 Worker 通读并提纯 ≤400 字要点与时间戳索引，调用 textlib_save_digest 落盘复用，主对话再按需局部精读。`,
+    };
+  }
+  return {
+    recommendedReadMode: "direct",
+    hasDigest: false,
+    digestPath: null,
+    guidance: `正文约 ${chars} 字（未超阈值 ${threshold} 字），可直接读取清洗后正文（textlib_show view="cleaned"）。`,
+  };
+}

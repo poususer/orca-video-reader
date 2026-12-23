@@ -6,6 +6,14 @@ import { fileURLToPath } from "node:url";
 import { createCache } from "../core/cache.js";
 import { createEngine, normalizeInput } from "../core/engine.js";
 import { defaultBiliSessionPath, loadSavedBiliSession } from "./bili-auth.js";
+import {
+  buildReadStrategy,
+  cleanTranscriptMarkdown,
+  loadDigest,
+  loadUserSettings,
+  saveDigest,
+  saveUserSettings,
+} from "./cleaner.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
@@ -197,6 +205,8 @@ export function createStandaloneRuntime(overrides = {}) {
       });
       const text = r?.transcript?.text ? String(r.transcript.text) : "";
       const archive = findArchiveForUrl(r?.meta?.sourceUrl || target, r?.meta?.title || "");
+      const settings = loadUserSettings(dataRoot);
+      const digestInfo = archive?.id ? loadDigest(textlibRoot, archive.id) : null;
       return {
         ok: true,
         via: "standalone",
@@ -205,6 +215,7 @@ export function createStandaloneRuntime(overrides = {}) {
         transcriptSource: r?.transcript?.source || null,
         chars: text.length,
         archive,
+        readStrategy: buildReadStrategy(text.length, settings, digestInfo),
       };
     } catch (standaloneErr) {
       // Optional local bridge fallback when BILI_COOKIE is not configured in standalone .env
@@ -224,6 +235,8 @@ export function createStandaloneRuntime(overrides = {}) {
           const data = await res.json();
           if (data?.ok) {
             const archive = findArchiveForUrl(data?.meta?.sourceUrl || target, data?.meta?.title || "");
+            const settings = loadUserSettings(dataRoot);
+            const digestInfo = archive?.id ? loadDigest(textlibRoot, archive.id) : null;
             return {
               ok: true,
               via: "local-bridge-fallback",
@@ -232,6 +245,7 @@ export function createStandaloneRuntime(overrides = {}) {
               transcriptSource: data.transcriptSource || null,
               chars: data.chars || 0,
               archive,
+              readStrategy: buildReadStrategy(Number(data.chars || 0), settings, digestInfo),
             };
           }
         } catch {
@@ -247,6 +261,7 @@ export function createStandaloneRuntime(overrides = {}) {
 
   function status() {
     const saved = loadSavedBiliSession(sessionPath);
+    const settings = loadUserSettings(dataRoot);
     return {
       standalone: true,
       hasBiliCookie: Boolean(config.biliCookie),
@@ -255,6 +270,7 @@ export function createStandaloneRuntime(overrides = {}) {
       textlibRoot,
       dataRoot,
       bridgeFallbackUrl: bridgeUrl || null,
+      settings,
       engine: engine.status(),
     };
   }
@@ -264,6 +280,11 @@ export function createStandaloneRuntime(overrides = {}) {
     engine,
     textlib: engine.textlib,
     sessionPath,
+    getSettings: () => loadUserSettings(dataRoot),
+    updateSettings: (patch) => saveUserSettings(dataRoot, patch),
+    getDigest: (id) => loadDigest(textlibRoot, id),
+    saveDigest: (id, content) => saveDigest(textlibRoot, id, content),
+    cleanMarkdown: (raw, sourceType) => cleanTranscriptMarkdown(raw, sourceType),
     understand,
     status,
   };
