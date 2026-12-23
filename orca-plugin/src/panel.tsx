@@ -6,7 +6,6 @@ import {
   Callout,
   Code,
   CodeView,
-  Collapsible,
   derived,
   EmptyState,
   Heading,
@@ -83,6 +82,20 @@ const thresholdInputAtom = atom('5000')
 const douyinMatchAtom = atom(true)
 const fetchCommentsAtom = atom(false)
 const fetchDanmakuAtom = atom(false)
+const ASR_PRESETS = [
+  { id: 'siliconflow', label: '硅基流动 SiliconFlow（免费 · SenseVoiceSmall）', apiBase: 'https://api.siliconflow.cn/v1', model: 'FunAudioLLM/SenseVoiceSmall' },
+  { id: 'groq', label: 'Groq（高免费额度 · whisper-large-v3-turbo）', apiBase: 'https://api.groq.com/openai/v1', model: 'whisper-large-v3-turbo' },
+  { id: 'openai', label: 'OpenAI 官方（gpt-4o-mini-transcribe）', apiBase: 'https://api.openai.com/v1', model: 'gpt-4o-mini-transcribe' },
+  { id: 'fireworks', label: 'Fireworks AI（whisper-v3-turbo）', apiBase: 'https://audio-turbo.us-virginia-1.direct.fireworks.ai/v1', model: 'whisper-v3-turbo' },
+  { id: 'custom', label: '自定义 OpenAI 兼容接口', apiBase: '', model: '' }
+] as const
+
+function detectAsrPreset(apiBase: string): string {
+  const b = String(apiBase || '').trim().replace(/\/+$/, '')
+  const hit = ASR_PRESETS.find((p) => p.apiBase && p.apiBase === b)
+  return hit ? hit.id : 'custom'
+}
+
 const asrModeAtom = atom<'auto' | 'cloud' | 'local'>('auto')
 const asrApiBaseAtom = atom('https://api.siliconflow.cn/v1')
 const asrModelAtom = atom('FunAudioLLM/SenseVoiceSmall')
@@ -501,6 +514,33 @@ export default function Panel() {
                       </Button>
                     </Row>
                     {isFetching ? <Spinner label="正在抓取，长视频转写可能需要一两分钟…" /> : null}
+                    <Separator />
+                    <Stack gap="xs">
+                      <Switch
+                        label="抖音优先匹配 B 站同款拿完整字幕"
+                        checked={read(douyinMatchAtom)}
+                        onChange={(checked) => {
+                          set(douyinMatchAtom, checked)
+                          void saveReadSettings({ douyinMatchBilibili: checked })
+                        }}
+                      />
+                      <Switch
+                        label="顺带抓取高赞评论区"
+                        checked={read(fetchCommentsAtom)}
+                        onChange={(checked) => {
+                          set(fetchCommentsAtom, checked)
+                          void saveReadSettings({ fetchComments: checked })
+                        }}
+                      />
+                      <Switch
+                        label="顺带抓取 B 站热门弹幕"
+                        checked={read(fetchDanmakuAtom)}
+                        onChange={(checked) => {
+                          set(fetchDanmakuAtom, checked)
+                          void saveReadSettings({ fetchDanmaku: checked })
+                        }}
+                      />
+                    </Stack>
                   </Stack>
                 </Box>
 
@@ -524,106 +564,6 @@ export default function Panel() {
                     </Callout>
                   )
                 ) : null}
-
-                <Collapsible
-                  title="抓取与读取设置"
-                  description="默认已调优；也可以直接在聊天里让 Bot 帮你改"
-                >
-                  <Box padding="sm" radius="md" background="muted">
-                    <Stack gap="sm">
-                      <Switch
-                        label="抖音视频优先匹配 B 站同款拿完整字幕"
-                        checked={read(douyinMatchAtom)}
-                        onChange={(checked) => {
-                          set(douyinMatchAtom, checked)
-                          void saveReadSettings({ douyinMatchBilibili: checked })
-                        }}
-                      />
-                      <Switch
-                        label="顺带抓取高赞评论区"
-                        checked={read(fetchCommentsAtom)}
-                        onChange={(checked) => {
-                          set(fetchCommentsAtom, checked)
-                          void saveReadSettings({ fetchComments: checked })
-                        }}
-                      />
-                      <Switch
-                        label="顺带抓取 B 站热门弹幕"
-                        checked={read(fetchDanmakuAtom)}
-                        onChange={(checked) => {
-                          set(fetchDanmakuAtom, checked)
-                          void saveReadSettings({ fetchDanmaku: checked })
-                        }}
-                      />
-                      <Separator />
-                      <Select
-                        label="长文读取方式"
-                        value={read(readModeAtom)}
-                        options={[
-                          { value: 'auto', label: '自动分流（推荐：超过阈值由低成本助手提纯复用）' },
-                          { value: 'direct', label: '始终由主 Bot 直接阅读清洗后正文' },
-                          { value: 'worker', label: '始终先提纯要点再复用' }
-                        ]}
-                        onChange={(v) => {
-                          const mode = v as 'auto' | 'direct' | 'worker'
-                          set(readModeAtom, mode)
-                          void saveReadSettings({ readMode: mode })
-                        }}
-                      />
-                      <Input
-                        label="自动分流字数阈值（默认 5000 字）"
-                        placeholder="5000"
-                        value={read(thresholdInputAtom)}
-                        onChange={(v) => set(thresholdInputAtom, v)}
-                        onSubmit={() => void saveReadSettings()}
-                      />
-                      <Separator />
-                      <Select
-                        label="语音转写（ASR）模式"
-                        value={read(asrModeAtom)}
-                        options={[
-                          { value: 'auto', label: '自动（有云端 Key 优先云端，否则本机离线 SenseVoice）' },
-                          { value: 'cloud', label: '仅云端 API（OpenAI 兼容，速度最快）' },
-                          { value: 'local', label: '仅本机离线（SenseVoice int8，0 费用不出本机）' }
-                        ]}
-                        onChange={(v) => {
-                          const mode = v as 'auto' | 'cloud' | 'local'
-                          set(asrModeAtom, mode)
-                          void saveReadSettings({ asrMode: mode })
-                        }}
-                      />
-                      <Input
-                        label="云端 ASR 接口地址（OpenAI 兼容）"
-                        placeholder="https://api.siliconflow.cn/v1"
-                        value={read(asrApiBaseAtom)}
-                        onChange={(v) => set(asrApiBaseAtom, v)}
-                      />
-                      <Input
-                        label="云端 ASR 模型"
-                        placeholder="FunAudioLLM/SenseVoiceSmall"
-                        value={read(asrModelAtom)}
-                        onChange={(v) => set(asrModelAtom, v)}
-                      />
-                      <Input
-                        label={read(hasAsrApiKeyAtom) ? '云端 ASR API Key（已配置，留空保持不变）' : '云端 ASR API Key（可选，留空走本机离线）'}
-                        placeholder="sk-..."
-                        value={read(asrApiKeyInputAtom)}
-                        onChange={(v) => set(asrApiKeyInputAtom, v)}
-                        onSubmit={() => void saveReadSettings()}
-                      />
-                      <Row justify="between" align="center">
-                        <Button size="sm" variant="outline" icon="check" onPress={() => void saveReadSettings()}>
-                          保存设置
-                        </Button>
-                        {read(settingsSavedTip) ? (
-                          <Text muted size="xs">
-                            {read(settingsSavedTip)}
-                          </Text>
-                        ) : null}
-                      </Row>
-                    </Stack>
-                  </Box>
-                </Collapsible>
               </Stack>
             </Box>
           </Tab>
@@ -749,14 +689,14 @@ export default function Panel() {
             </Box>
           </Tab>
 
-          <Tab value="auth" label="B 站登录" icon="globe">
+          <Tab value="auth" label="设置" icon="settings">
             <Box paddingY="sm">
               <Stack gap="md">
                 <Box padding="md" radius="lg" border background="card">
                   <Stack gap="md">
                     <Row justify="between" align="center" wrap>
                       <Stack gap="none">
-                        <Heading level={3}>B 站登录</Heading>
+                        <Heading level={3}>B 站账号</Heading>
                         <Text size="xs" muted>
                           凭证仅保存在本机，MCP 与插件共用
                         </Text>
@@ -798,6 +738,94 @@ export default function Panel() {
                         ) : null}
                       </Stack>
                     ) : null}
+                  </Stack>
+                </Box>
+
+                <Box padding="md" radius="lg" border background="card">
+                  <Stack gap="sm">
+                    <Stack gap="none">
+                      <Heading level={3}>读取与语音转写</Heading>
+                      <Text size="xs" muted>
+                        默认已调优；也可以直接在聊天里让 Bot 帮你改
+                      </Text>
+                    </Stack>
+                    <Select
+                      label="长文读取方式"
+                      value={read(readModeAtom)}
+                      options={[
+                        { value: 'auto', label: '自动分流（超过阈值由低成本助手提纯复用）' },
+                        { value: 'direct', label: '始终由主 Bot 直接阅读清洗后正文' },
+                        { value: 'worker', label: '始终先提纯要点再复用' }
+                      ]}
+                      onChange={(v) => {
+                        const mode = v as 'auto' | 'direct' | 'worker'
+                        set(readModeAtom, mode)
+                        void saveReadSettings({ readMode: mode })
+                      }}
+                    />
+                    <Input
+                      label="自动分流字数阈值（默认 5000 字）"
+                      placeholder="5000"
+                      value={read(thresholdInputAtom)}
+                      onChange={(v) => set(thresholdInputAtom, v)}
+                      onSubmit={() => void saveReadSettings()}
+                    />
+                    <Separator />
+                    <Select
+                      label="语音转写（ASR）模式"
+                      value={read(asrModeAtom)}
+                      options={[
+                        { value: 'auto', label: '自动（有云端 Key 优先云端，否则本机离线 SenseVoice）' },
+                        { value: 'cloud', label: '仅云端 API（OpenAI 兼容，速度最快）' },
+                        { value: 'local', label: '仅本机离线（SenseVoice int8，0 费用不出本机）' }
+                      ]}
+                      onChange={(v) => {
+                        const mode = v as 'auto' | 'cloud' | 'local'
+                        set(asrModeAtom, mode)
+                        void saveReadSettings({ asrMode: mode })
+                      }}
+                    />
+                    <Select
+                      label="云端转写平台预设"
+                      value={detectAsrPreset(read(asrApiBaseAtom))}
+                      options={ASR_PRESETS.map((p) => ({ value: p.id, label: p.label }))}
+                      onChange={(id) => {
+                        const preset = ASR_PRESETS.find((p) => p.id === id)
+                        if (preset && preset.apiBase) {
+                          set(asrApiBaseAtom, preset.apiBase)
+                          set(asrModelAtom, preset.model)
+                        }
+                      }}
+                    />
+                    <Input
+                      label="云端 ASR 接口地址（OpenAI 兼容）"
+                      placeholder="https://api.siliconflow.cn/v1"
+                      value={read(asrApiBaseAtom)}
+                      onChange={(v) => set(asrApiBaseAtom, v)}
+                    />
+                    <Input
+                      label="云端 ASR 模型"
+                      placeholder="FunAudioLLM/SenseVoiceSmall"
+                      value={read(asrModelAtom)}
+                      onChange={(v) => set(asrModelAtom, v)}
+                    />
+                    <Input
+                      label={read(hasAsrApiKeyAtom) ? '云端 ASR API Key（已配置，留空保持不变）' : '云端 ASR API Key（可选，留空走本机离线）'}
+                      placeholder="sk-..."
+                      value={read(asrApiKeyInputAtom)}
+                      onChange={(v) => set(asrApiKeyInputAtom, v)}
+                      onSubmit={() => void saveReadSettings()}
+                    />
+                    <Row justify="between" align="center">
+                      <Button size="sm" variant="outline" icon="check" onPress={() => void saveReadSettings()}>
+                        保存设置
+                      </Button>
+                      {read(settingsSavedTip) ? (
+                        <Text muted size="xs">
+                          {read(settingsSavedTip)}
+                        </Text>
+                      ) : null}
+                    </Row>
                   </Stack>
                 </Box>
 
