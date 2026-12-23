@@ -528,7 +528,7 @@ function createTextLib(options) {
       related_ids: meta.related_ids || [],
       path: relative(itemPath, root),
       raw_path: relative(rawPath2, root),
-      search_text: compact(`${meta.title} ${meta.summary} ${(meta.key_points || []).join(" ")} ${meta.text} ${meta.visual}`).slice(0, 6e3)
+      search_text: compact(`${meta.title} ${meta.summary} ${(meta.key_points || []).join(" ")} ${meta.text} ${meta.visual}`).slice(0, 12e3)
     };
   }
   function fingerprint(meta) {

@@ -132,6 +132,10 @@ function urlPartP(s) {
     return 1;
   }
 }
+function clipText(s, max) {
+  const str = String(s || "");
+  return str.length > max ? `${str.slice(0, max).trimEnd()}…` : str;
+}
 function shortHash(s) {
   return createHash("sha256").update(String(s || "")).digest("hex").slice(0, 16);
 }
@@ -264,14 +268,14 @@ const WEB_READ_SCRIPT = String.raw`(() => {
   const desc = t('[data-e2e="video-desc"], [data-e2e="detail-video-desc"], #detail-desc, .note-content .desc, [class*="intro"], [class*="description"]')
     || meta('name="description"') || meta('property="og:description"') || '';
   const comments = Array.from(document.querySelectorAll('[data-e2e="comment-item"], .comment-item .content, [class*="comment-content"]'))
-    .map(n => (n.innerText || '').trim().slice(0, 180)).filter(Boolean).slice(0, 8);
+    .map(n => (n.innerText || '').trim().slice(0, 1000)).filter(Boolean).slice(0, 10);
   return {
     title: (meta('property="og:title"') || document.title || '').slice(0, 200),
-    desc: desc.slice(0, 3000),
+    desc: desc.slice(0, 6000),
     author: t('[data-e2e="user-info"] a, .author-wrapper .name, .author .username, [class*="author-name"]').slice(0, 80),
     comments: comments,
     imageUrls: urls.slice(0, 20),
-    bodyText: (document.body?.innerText || '').slice(0, 2500)
+    bodyText: (document.body?.innerText || '').slice(0, 15000)
   };
 })()`;
 const DOUYIN_MOBILE_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1";
@@ -885,7 +889,7 @@ function formatSubtitle(body) {
     const mm = String(Math.floor(t / 60)).padStart(2, "0");
     const ss = String(t % 60).padStart(2, "0");
     return `[${mm}:${ss}] ${String(x?.content || "").trim()}`;
-  }).filter((line) => line.length > 7).join("\n").slice(0, 6e4);
+  }).filter((line) => line.length > 7).join("\n").slice(0, 12e4);
 }
 function subtitleLastSec(body) {
   if (!Array.isArray(body) || !body.length) return null;
@@ -1055,7 +1059,7 @@ async function biliComments(aid, cookie = "", options = {}) {
     out.push({
       like: Number(r?.like) || 0,
       uname: String(r?.member?.uname || "").trim(),
-      message: msg.slice(0, 300)
+      message: clipText(msg, 1000)
     });
     if (out.length >= 8) break;
   }
@@ -1388,7 +1392,7 @@ ${meta.author ? `\u4F5C\u8005: ${meta.author}
       tried.push({ route: "asr", ok, note: ok ? void 0 : "\u8BED\u97F3\u8BC6\u522B\u6CA1\u6709\u8FD4\u56DE\u6587\u5B57", ms: Date.now() - t0 });
       if (!ok) return null;
       chosen.add("asr");
-      return { text: res.text.slice(0, 6e4), source: "asr", language: options.language || c.asrLanguage || null };
+      return { text: res.text.slice(0, 12e4), source: "asr", language: options.language || c.asrLanguage || null };
     }
     const segTexts = [];
     let okCount = 0;
@@ -1424,7 +1428,7 @@ ${meta.author ? `\u4F5C\u8005: ${meta.author}
         segTexts.push(`${formatStamp(start)} \uFF08\u672C\u6BB5\u8BED\u97F3\u8BC6\u522B\u5931\u8D25\uFF09`);
       }
     }
-    const text = okCount > 0 ? segTexts.join("\n").slice(0, 6e4) : "";
+    const text = okCount > 0 ? segTexts.join("\n").slice(0, 12e4) : "";
     const truncatedByMax = totalDur > maxSeconds;
     const noteParts = [];
     if (totalSegs > 0) noteParts.push(`${okCount}/${totalSegs} \u6BB5\u6210\u529F`);
@@ -1690,7 +1694,7 @@ ${String(f.body.content).slice(0, 8e3)}`);
       if (item.title) parts.push(`\u6807\u9898\uFF1A${item.title}`);
       if (item.author) parts.push(`\u4F5C\u8005\uFF1A${item.author}`);
       if (item.desc) parts.push(`\u6B63\u6587\uFF1A${item.desc}`);
-      const text = parts.join("\n").slice(0, 6e3);
+      const text = parts.join("\n").slice(0, 2e4);
       const bufs = [];
       const maxImages = Math.max(1, Math.min(12, Number(c.webMaxImages) || 6));
       const tv = Date.now();
@@ -1789,7 +1793,7 @@ ${String(f.body.content).slice(0, 8e3)}`);
       const r = await runAsr(inp, meta, options, tried, chosen, tempPath);
       if (r) asrText = r.text;
     }
-    const transcriptText = [textParts.join("\n"), asrText].filter(Boolean).join("\n\n").slice(0, 6e4);
+    const transcriptText = [textParts.join("\n"), asrText].filter(Boolean).join("\n\n").slice(0, 12e4);
     let visual = { description: null, frames: [] };
     const wantVisual = options.needsVisual === true || keywordHit(`${meta.title || ""} ${meta.author || ""}`) || !transcriptText && c.autoVisual !== false;
     if (wantVisual) {
@@ -1882,7 +1886,7 @@ ${String(f.body.content).slice(0, 8e3)}`);
     if (Array.isArray(shot.comments) && shot.comments.length) parts.push(`\u70ED\u8BC4\uFF1A
 ${shot.comments.join("\n")}`);
     if (!shot.desc && shot.bodyText) parts.push(`\u9875\u9762\u6587\u5B57\uFF1A${shot.bodyText}`);
-    const text = parts.join("\n").slice(0, 6e3);
+    const text = parts.join("\n").slice(0, 2e4);
     const bufs = [];
     const maxImages = Math.max(1, Math.min(12, Number(c.webMaxImages) || 6));
     const maxEach = 6 * 1024 * 1024;
@@ -2013,7 +2017,7 @@ ${shot.comments.join("\n")}`);
         meta.__cid = cid;
         meta.title = page?.part && info.pages.length > 1 ? `${info.title} - ${page.part}` : info.title || null;
         meta.author = info.author || null;
-        meta.desc = info.desc ? String(info.desc).trim().slice(0, 1200) : null;
+        meta.desc = info.desc ? clipText(String(info.desc).trim(), 4000) : null;
         meta.durationSec = Number(page?.duration || info.duration) || null;
         meta.sourceUrl = info.bvid ? `https://www.bilibili.com/video/${info.bvid}` : null;
       } else if (inp.kind === "local") {
