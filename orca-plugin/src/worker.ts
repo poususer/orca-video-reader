@@ -142,13 +142,16 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   })
 
-  orca.panels.handle('library.show', async ({ ref, view, startLine, endLine }) => {
+  orca.panels.handle('library.show', async ({ ref, view }) => {
     const rt = getRuntime()
     const found = rt.textlib.show(String(ref || '').trim())
     if (!found || !found.path || !fs.existsSync(found.path)) {
       return { ok: false, message: '未找到对应存档文件' }
     }
     const digest = rt.getDigest(found.entry.id)
+    const rawContent = String(found.text || '')
+    const cleanedContent = rt.cleanMarkdown(rawContent, found.entry.source_type)
+    const digestContent = digest ? digest.content : ''
     const activeView: 'cleaned' | 'digest' | 'raw' =
       view === 'digest' || view === 'raw' || view === 'cleaned'
         ? view
@@ -156,27 +159,9 @@ export default function activate(orca: OrcaWorkerApi): void {
           ? 'digest'
           : 'cleaned'
 
-    let rawText = ''
-    let activePath = found.path
-    if (activeView === 'digest') {
-      if (digest) {
-        rawText = digest.content
-        activePath = digest.path
-      }
-    } else if (activeView === 'cleaned') {
-      rawText = rt.cleanMarkdown(found.text, found.entry.source_type)
-    } else {
-      rawText = String(found.text || '')
-    }
-
-    const lines = rawText.split(/\r?\n/)
-    const hasRange = Number(startLine) > 0 || Number(endLine) > 0
-    let content = rawText
-    if (hasRange) {
-      const start = Math.max(1, Number(startLine) || 1)
-      const end = Math.min(lines.length, Number(endLine) || lines.length)
-      content = lines.slice(start - 1, end).join('\n')
-    }
+    const activeContent =
+      activeView === 'digest' ? digestContent : activeView === 'raw' ? rawContent : cleanedContent
+    const lines = activeContent.split(/\r?\n/)
     return {
       ok: true,
       id: String(found.entry?.id || ref),
@@ -184,12 +169,15 @@ export default function activate(orca: OrcaWorkerApi): void {
       author: String(found.entry?.author || ''),
       sourceType: String(found.entry?.source_type || ''),
       route: String(found.entry?.route || ''),
-      path: String(activePath),
+      path: String(found.path),
       sourceUrl: String(found.entry?.source_url || ''),
       view: activeView,
       hasDigest: Boolean(digest),
       totalLines: lines.length,
-      content
+      content: activeContent,
+      cleanedContent,
+      digestContent,
+      rawContent
     }
   })
 

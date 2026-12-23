@@ -89,6 +89,9 @@ declare module 'orca' {
         hasDigest?: boolean
         totalLines?: number
         content?: string
+        cleanedContent?: string
+        digestContent?: string
+        rawContent?: string
         message?: string
       }
     }

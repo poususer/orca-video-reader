@@ -46,6 +46,14 @@ test("cleanTranscriptMarkdown strips fake summary and merges fragmented Bilibili
 test("cleanTranscriptMarkdown strips Douyin UI noise and sidebar recommendations", () => {
   const raw = [
     "# 抖音测试",
+    "",
+    "## 一句话",
+    "热评：你去做个智能问数就知道了",
+    "",
+    "## 关键结论",
+    "- 你去做个智能问数就知道了",
+    "",
+    "## 正文 / 字幕",
     "开启读屏标签",
     "精选",
     "章节要点",
@@ -60,6 +68,8 @@ test("cleanTranscriptMarkdown strips Douyin UI noise and sidebar recommendations
   ].join("\n");
 
   const cleaned = cleanTranscriptMarkdown(raw, "douyin");
+  assert.equal(cleaned.includes("## 一句话"), false);
+  assert.equal(cleaned.includes("## 关键结论"), false);
   assert.equal(cleaned.includes("开启读屏标签"), false);
   assert.equal(cleaned.includes("无关推荐视频A"), false);
   assert.equal(cleaned.includes("Agent平台已经成为商品。"), true);

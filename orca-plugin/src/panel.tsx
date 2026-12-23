@@ -73,6 +73,9 @@ const previewAtom = atom<{
   hasDigest: boolean
   totalLines: number
   content: string
+  cleanedContent: string
+  digestContent: string
+  rawContent: string
 } | null>(null)
 
 const readModeAtom = atom<'auto' | 'direct' | 'worker'>('auto')
@@ -193,6 +196,9 @@ async function openPreview(ref: string, view?: PreviewView): Promise<void> {
   set(pendingRemove, null)
   const res = await plugin.request('library.show', view ? { ref, view } : { ref })
   if (res.ok && res.content !== undefined) {
+    const cleaned = res.cleanedContent ?? res.content
+    const digest = res.digestContent ?? (res.hasDigest ? res.content : '')
+    const raw = res.rawContent ?? res.content
     set(previewAtom, {
       id: res.id || ref,
       title: res.title || ref,
@@ -204,9 +210,29 @@ async function openPreview(ref: string, view?: PreviewView): Promise<void> {
       view: res.view || 'cleaned',
       hasDigest: Boolean(res.hasDigest),
       totalLines: res.totalLines || 0,
-      content: res.content
+      content: res.content,
+      cleanedContent: cleaned,
+      digestContent: digest,
+      rawContent: raw
     })
   }
+}
+
+function switchPreviewView(nextView: PreviewView): void {
+  const current = read(previewAtom)
+  if (!current || current.view === nextView) return
+  const nextContent =
+    nextView === 'digest'
+      ? current.digestContent
+      : nextView === 'raw'
+        ? current.rawContent
+        : current.cleanedContent
+  set(previewAtom, {
+    ...current,
+    view: nextView,
+    content: nextContent,
+    totalLines: nextContent ? nextContent.split(/\r?\n/).length : 0
+  })
 }
 
 function closePreview(): void {
@@ -599,20 +625,20 @@ export default function Panel() {
                   <Tabs
                     label="正文视图"
                     value={preview.view}
-                    onChange={(v) => void openPreview(preview.id, v as PreviewView)}
+                    onChange={(v) => switchPreviewView(v as PreviewView)}
                   >
                     <Tab value="cleaned" label="清洗后正文">
                       <Box paddingY="sm">
                         <Box padding="md" radius="md" border background="card" maxHeight={560} scroll="y">
-                          <Markdown content={preview.content} />
+                          <Markdown content={preview.cleanedContent} />
                         </Box>
                       </Box>
                     </Tab>
                     <Tab value="digest" label={preview.hasDigest ? '提纯要点 ✓' : '提纯要点'}>
                       <Box paddingY="sm">
-                        {preview.hasDigest && preview.content ? (
+                        {preview.hasDigest && preview.digestContent ? (
                           <Box padding="md" radius="md" border="accent" background="accent" maxHeight={560} scroll="y">
-                            <Markdown content={preview.content} />
+                            <Markdown content={preview.digestContent} />
                           </Box>
                         ) : (
                           <EmptyState
@@ -625,7 +651,7 @@ export default function Panel() {
                     </Tab>
                     <Tab value="raw" label="原始存档">
                       <Box paddingY="sm">
-                        <CodeView code={preview.content} language="markdown" maxHeight="lg" wrap />
+                        <CodeView code={preview.rawContent} language="markdown" maxHeight="lg" wrap />
                       </Box>
                     </Tab>
                   </Tabs>

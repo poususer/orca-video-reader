@@ -100,9 +100,11 @@ export function cleanTranscriptMarkdown(rawMarkdown, sourceType = "") {
   let body = String(rawMarkdown || "");
   // Strip YAML frontmatter if present
   body = body.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n*/, "");
-  // Strip placeholder fake summary/key_points sections that merely copy "[00:00]" lines
-  body = body.replace(/## 一句话\r?\n\[00:0[0-9]\][\s\S]*?(?=\r?\n## )/g, "");
-  body = body.replace(/## 关键结论\r?\n(?:- \[00:0[0-9]\][^\r\n]*\r?\n)+/g, "");
+  // Strip auto-generated placeholder sections (## 一句话 / ## 关键结论 / ## 画面描述 if empty)
+  body = body.replace(/^## 一句话\r?\n[\s\S]*?(?=\r?\n## |\r?\n*$)/gm, "");
+  body = body.replace(/^## 关键结论\r?\n[\s\S]*?(?=\r?\n## |\r?\n*$)/gm, "");
+  body = body.replace(/^## 画面描述\r?\n（无画面描述）\r?\n*/gm, "");
+  body = body.replace(/^## 原文链接\r?\n[\s\S]*?(?=\r?\n## |\r?\n*$)/gm, "");
 
   const lines = body.split(/\r?\n/);
 
