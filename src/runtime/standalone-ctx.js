@@ -1,0 +1,257 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { createCache } from "../core/cache.js";
+import { createEngine, normalizeInput } from "../core/engine.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, "..", "..");
+
+export function loadDotEnv(envPath = path.join(REPO_ROOT, ".env")) {
+  const loaded = {};
+  if (!fs.existsSync(envPath)) return loaded;
+  const raw = fs.readFileSync(envPath, "utf8");
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq <= 0) continue;
+    const key = trimmed.slice(0, eq).trim();
+    let val = trimmed.slice(eq + 1).trim();
+    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+      val = val.slice(1, -1);
+    }
+    loaded[key] = val;
+    if (process.env[key] === undefined) {
+      process.env[key] = val;
+    }
+  }
+  return loaded;
+}
+
+export function detectFfmpeg(explicitPath = "") {
+  const candidates = [
+    explicitPath,
+    process.env.FFMPEG_PATH || "",
+    path.join(os.homedir(), ".dsh", "plugins-data", "aurabot", "v2", "data", "framework", "tools", "ffmpeg", "ffmpeg.exe"),
+  ].filter(Boolean);
+
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+
+  try {
+    const cmd = process.platform === "win32" ? "where" : "which";
+    const out = execFileSync(cmd, ["ffmpeg"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    const first = out.split(/\r?\n/).map((s) => s.trim()).find(Boolean);
+    if (first && fs.existsSync(first)) return first;
+  } catch {
+    // ignore
+  }
+  return "";
+}
+
+export function isLocalSource(source) {
+  try {
+    return normalizeInput(source).kind === "local";
+  } catch {
+    return false;
+  }
+}
+
+export function createStandaloneRuntime(overrides = {}) {
+  loadDotEnv(overrides.envPath);
+
+  const defaultDataDir = path.join(os.homedir(), ".video-understand-mcp");
+  const dataRoot = overrides.dataDir || process.env.VIDEO_UNDERSTAND_DATA_DIR || defaultDataDir;
+
+  // Prefer explicit TEXTLIB_ROOT, otherwise reuse existing shared Aurabot textlib if present, else local dataRoot/textlib
+  const sharedAurabotTextlib = path.join(
+    os.homedir(),
+    ".dsh",
+    "plugins-data",
+    "aurabot",
+    "v2",
+    "data",
+    "textlib"
+  );
+  const textlibRoot =
+    overrides.textlibRoot ||
+    process.env.TEXTLIB_ROOT ||
+    (fs.existsSync(sharedAurabotTextlib) ? sharedAurabotTextlib : path.join(dataRoot, "textlib"));
+
+  const ffmpegBin = detectFfmpeg(overrides.ffmpegPath || "");
+  const bridgeUrl =
+    overrides.bridgeUrl !== undefined
+      ? String(overrides.bridgeUrl || "").trim()
+      : String(process.env.AURABOT_BRIDGE_URL ?? "http://127.0.0.1:18799").trim();
+
+  const config = {
+    enabled: true,
+    maxDurationSec: 7200,
+    maxSizeMB: 1024,
+    preferSubtitle: true,
+    preferAsr: true,
+    autoVisual: false,
+    douyinMatchBilibili: true,
+    parallelSearch: false,
+    archiveEnabled: true,
+    textlibEnabled: true,
+    textlibRoot,
+    textlibMaxFiles: 500,
+    textlibMaxMB: 200,
+    textlibTtlDays: 90,
+    textlibTrashDays: 7,
+    textlibHandoffEnabled: false,
+    maxAsrSeconds: Number(process.env.MAX_ASR_SECONDS || 3600),
+    asrChunkSeconds: Number(process.env.ASR_CHUNK_SECONDS || 120),
+    biliCookie: overrides.biliCookie ?? (process.env.BILI_COOKIE || ""),
+    cacheEnabled: true,
+    cacheTtlHours: 168,
+    cacheMaxEntries: 200,
+    ...(overrides.config || {}),
+  };
+
+  const logStderr = (level) => (...args) => {
+    const msg = args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" ");
+    process.stderr.write(`[video-understand-mcp:${level}] ${msg}\n`);
+  };
+
+  const services = new Map();
+  if (ffmpegBin) {
+    services.set("ffmpeg", { bin: ffmpegBin });
+  }
+
+  const ctx = {
+    config,
+    dataDir: (...parts) => {
+      const p = path.join(dataRoot, ...parts);
+      fs.mkdirSync(p, { recursive: true });
+      return p;
+    },
+    logger: {
+      debug: () => {},
+      info: logStderr("info"),
+      warn: logStderr("warn"),
+      error: logStderr("error"),
+    },
+    root: { config: {} },
+    ffmpeg: ffmpegBin ? { bin: ffmpegBin } : null,
+    get: (name) => services.get(name) || null,
+    services,
+  };
+
+  const cache = createCache({ dir: ctx.dataDir("cache"), log: ctx.logger.warn });
+  const engine = createEngine({ ctx, log: ctx.logger.info, cache });
+
+  function findArchiveForUrl(sourceUrl, title = "") {
+    try {
+      const queries = [sourceUrl, title].filter(Boolean);
+      for (const q of queries) {
+        const hits = engine.textlib.find(q, { limit: 3 });
+        if (hits && hits.length > 0) {
+          const hit = hits[0];
+          const item = engine.textlib.get(hit.id);
+          if (item) {
+            return {
+              id: item.id,
+              title: item.title,
+              path: item.path,
+              relative: item.relative,
+              wordCount: item.wordCount || 0,
+            };
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  }
+
+  async function understand(source, opts = {}) {
+    const target = String(source || "").trim();
+    if (!target) throw new Error("缺少 source（支持 B 站 BV/链接、抖音链接或口令）");
+    if (isLocalSource(target) && opts.allowLocal !== true) {
+      throw new Error("为安全起见，MCP 工具默认仅支持网络链接、BV 号或分享口令，不读取任意本地文件路径");
+    }
+
+    try {
+      const r = await engine.understand(target, {
+        needsVisual: opts.needsVisual === true,
+        saveFrames: opts.saveFrames === true,
+        forceAsr: opts.forceAsr === true,
+        skipBiliMatch: opts.skipBiliMatch === true,
+      });
+      const text = r?.transcript?.text ? String(r.transcript.text) : "";
+      const archive = findArchiveForUrl(r?.meta?.sourceUrl || target, r?.meta?.title || "");
+      return {
+        ok: true,
+        via: "standalone",
+        meta: r?.meta || null,
+        route: r?.route?.chosen || "none",
+        transcriptSource: r?.transcript?.source || null,
+        chars: text.length,
+        archive,
+      };
+    } catch (standaloneErr) {
+      // Optional local bridge fallback when BILI_COOKIE is not configured in standalone .env
+      if (bridgeUrl && !config.biliCookie && opts.disableBridgeFallback !== true) {
+        try {
+          const res = await fetch(`${bridgeUrl.replace(/\/+$/, "")}/understand`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              source: target,
+              needsVisual: opts.needsVisual === true,
+              forceAsr: opts.forceAsr === true,
+              skipBiliMatch: opts.skipBiliMatch === true,
+            }),
+            signal: AbortSignal.timeout(120_000),
+          });
+          const data = await res.json();
+          if (data?.ok) {
+            const archive = findArchiveForUrl(data?.meta?.sourceUrl || target, data?.meta?.title || "");
+            return {
+              ok: true,
+              via: "local-bridge-fallback",
+              meta: data.meta || null,
+              route: data.route || "none",
+              transcriptSource: data.transcriptSource || null,
+              chars: data.chars || 0,
+              archive,
+            };
+          }
+        } catch {
+          // fall through to standalone error with clear hint
+        }
+      }
+      const hint = !config.biliCookie
+        ? "（提示：B 站 AI 字幕需登录态，请在 .env 中配置 BILI_COOKIE 实现 100% 脱离 DSH 独立抓取）"
+        : "";
+      throw new Error(`${standaloneErr?.message || "视频理解失败"}${hint}`);
+    }
+  }
+
+  function status() {
+    return {
+      standalone: true,
+      hasBiliCookie: Boolean(config.biliCookie),
+      ffmpeg: ffmpegBin || null,
+      textlibRoot,
+      dataRoot,
+      bridgeFallbackUrl: bridgeUrl || null,
+      engine: engine.status(),
+    };
+  }
+
+  return {
+    ctx,
+    engine,
+    textlib: engine.textlib,
+    understand,
+    status,
+  };
+}

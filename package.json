@@ -1,0 +1,20 @@
+{
+  "name": "video-understand-mcp",
+  "version": "0.1.0",
+  "description": "Standalone zero-dependency video understanding (Bilibili WBI subtitle, Douyin, chunked ASR) & semantic textlib MCP server for Orca, Codex, and Claude Code.",
+  "type": "module",
+  "license": "LicenseRef-MITNC-1.0",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "bin": {
+    "video-understand-mcp": "./src/mcp/server.js",
+    "video-understand": "./src/cli.js"
+  },
+  "scripts": {
+    "start": "node ./src/mcp/server.js",
+    "cli": "node ./src/cli.js",
+    "test": "node --test ./test/*.test.mjs",
+    "check": "node --check ./src/runtime/standalone-ctx.js && node --check ./src/mcp/server.js && node --check ./src/cli.js"
+  }
+}
