@@ -98,17 +98,20 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!item || !item.path || !fs.existsSync(item.path)) {
       return { ok: false, message: '未找到对应存档文件' }
     }
-    const lines = fs.readFileSync(item.path, 'utf8').split(/\r?\n/)
-    const start = Math.max(1, Number(startLine) || 1)
-    const end = Math.min(lines.length, Number(endLine) || start + 79)
-    const content = lines
-      .slice(start - 1, end)
-      .map((l, idx) => `${start + idx}: ${l}`)
-      .join('\n')
+    const rawText = fs.readFileSync(item.path, 'utf8')
+    const lines = rawText.split(/\r?\n/)
+    const hasRange = Number(startLine) > 0 || Number(endLine) > 0
+    let content = rawText
+    if (hasRange) {
+      const start = Math.max(1, Number(startLine) || 1)
+      const end = Math.min(lines.length, Number(endLine) || lines.length)
+      content = lines.slice(start - 1, end).join('\n')
+    }
     return {
       ok: true,
       title: String(item.title || item.id),
       path: String(item.path),
+      sourceUrl: String(item.sourceUrl || item.source_url || ''),
       totalLines: lines.length,
       content
     }

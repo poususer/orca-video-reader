@@ -10,6 +10,7 @@ import {
   Image,
   Input,
   KeyValue,
+  Link,
   List,
   ListItem,
   plugin,
@@ -34,7 +35,8 @@ const fetchResult = atom<UnderstandOutput | null>(null)
 const searchQuery = atom('')
 const itemsAtom = atom<LibraryItemSummary[]>([])
 const selectedRef = atom<string | null>(null)
-const previewAtom = atom<{ title: string; path: string; totalLines: number; content: string } | null>(null)
+const previewAtom = atom<{ title: string; path: string; sourceUrl: string; totalLines: number; content: string } | null>(null)
+let searchTimer: ReturnType<typeof setTimeout> | null = null
 
 const qrState = atom<{
   qrcodeKey: string
@@ -71,17 +73,26 @@ async function runUnderstand(forceAsr = false): Promise<void> {
 
 async function runSearch(nextQuery?: string): Promise<void> {
   if (nextQuery !== undefined) set(searchQuery, nextQuery)
-  const lib = await plugin.request('library.list', { query: read(searchQuery), limit: 25 })
+  const lib = await plugin.request('library.list', { query: read(searchQuery), limit: 30 })
   set(itemsAtom, lib.items)
+}
+
+function onSearchInput(nextQuery: string): void {
+  set(searchQuery, nextQuery)
+  if (searchTimer) clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => {
+    void runSearch()
+  }, 150)
 }
 
 async function openPreview(ref: string): Promise<void> {
   set(selectedRef, ref)
-  const res = await plugin.request('library.show', { ref, startLine: 1, endLine: 80 })
-  if (res.ok && res.content) {
+  const res = await plugin.request('library.show', { ref })
+  if (res.ok && res.content !== undefined) {
     set(previewAtom, {
       title: res.title || ref,
       path: res.path || '',
+      sourceUrl: res.sourceUrl || '',
       totalLines: res.totalLines || 0,
       content: res.content
     })
@@ -243,9 +254,9 @@ export default function Panel() {
                 label="检索文本库"
                 labelHidden
                 type="search"
-                placeholder="按标题、关键词或 URL 搜索…"
+                placeholder="输入标题、关键词或 URL 即时筛选…"
                 value={read(searchQuery)}
-                onChange={(v) => set(searchQuery, v)}
+                onChange={onSearchInput}
                 onSubmit={() => void runSearch()}
               />
               <Button variant="ghost" onPress={() => void runSearch()}>
@@ -270,14 +281,31 @@ export default function Panel() {
             )}
 
             {preview ? (
-              <Card title={preview.title} description={`共 ${preview.totalLines} 行 · ${preview.path}`}>
+              <Card title={preview.title} description={`完整原文 · 共 ${preview.totalLines} 行 · ${preview.path}`}>
                 <Stack gap="xs">
-                  <CodeView code={preview.content} language="markdown" maxHeight="md" wrap />
-                  <Row justify="end">
-                    <Button variant="ghost" tone="danger" size="sm" onPress={() => void removeSelected()}>
-                      移入回收站
-                    </Button>
+                  <Row justify="between">
+                    {preview.sourceUrl ? (
+                      <Link href={preview.sourceUrl}>打开原视频链接</Link>
+                    ) : (
+                      <Text muted size="xs">本地存档原文</Text>
+                    )}
+                    <Row gap="xs">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onPress={() => {
+                          set(selectedRef, null)
+                          set(previewAtom, null)
+                        }}
+                      >
+                        收起原文
+                      </Button>
+                      <Button variant="ghost" tone="danger" size="sm" onPress={() => void removeSelected()}>
+                        移入回收站
+                      </Button>
+                    </Row>
                   </Row>
+                  <CodeView code={preview.content} language="markdown" maxHeight="lg" wrap />
                 </Stack>
               </Card>
             ) : null}

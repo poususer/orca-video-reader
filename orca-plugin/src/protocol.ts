@@ -58,7 +58,7 @@ declare module 'orca' {
     }
     'library.show': {
       input: { ref: string; startLine?: number; endLine?: number }
-      output: { ok: boolean; title?: string; path?: string; totalLines?: number; content?: string; message?: string }
+      output: { ok: boolean; title?: string; path?: string; sourceUrl?: string; totalLines?: number; content?: string; message?: string }
     }
     'library.remove': {
       input: { ref: string }
