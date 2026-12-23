@@ -16,5 +16,8 @@
     "cli": "node ./src/cli.js",
     "test": "node --test ./test/*.test.mjs",
     "check": "node --check ./src/runtime/standalone-ctx.js && node --check ./src/mcp/server.js && node --check ./src/cli.js"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4"
   }
 }

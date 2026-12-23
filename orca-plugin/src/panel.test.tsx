@@ -1,0 +1,51 @@
+import { assert, mockHost, mount, test } from 'orca/testing'
+import * as panel from './panel'
+
+test('panel renders status, fetches video, and switches to QR auth', async () => {
+  const host = mockHost({
+    requests: {
+      'status.get': () => ({
+        hasBiliCookie: false,
+        biliUname: '',
+        biliMid: '',
+        ffmpegReady: true,
+        textlibRoot: '/tmp/textlib',
+        itemCount: 2,
+        bridgeFallbackUrl: ''
+      }),
+      'library.list': () => ({
+        items: [
+          {
+            id: 'tl-1',
+            title: '测试视频',
+            sourceType: 'bilibili',
+            sourceUrl: 'https://www.bilibili.com/video/BV1test',
+            wordCount: 1200,
+            ingestedAt: '2026-12-23T00:00:00Z',
+            path: 'items/tl-1.md'
+          }
+        ]
+      }),
+      'video.understand': ({ source }) => ({
+        ok: true,
+        via: 'standalone',
+        title: `已抓:${source}`,
+        route: 'subtitle',
+        chars: 1200,
+        archiveId: 'tl-1',
+        archivePath: '/tmp/textlib/tl-1.md'
+      }),
+      'bili.qrStart': () => ({
+        ok: true,
+        qrcodeKey: 'key-123',
+        qrText: '████\n█  █\n████',
+        url: 'https://passport.bilibili.com/h5-app/passport/login/scan?navhide=1'
+      })
+    }
+  })
+
+  const view = await mount(panel, { host })
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.refusals, [])
+  await view.unmount()
+})

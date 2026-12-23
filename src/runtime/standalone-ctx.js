@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createCache } from "../core/cache.js";
 import { createEngine, normalizeInput } from "../core/engine.js";
+import { defaultBiliSessionPath, loadSavedBiliSession } from "./bili-auth.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
@@ -88,6 +89,13 @@ export function createStandaloneRuntime(overrides = {}) {
       ? String(overrides.bridgeUrl || "").trim()
       : String(process.env.AURABOT_BRIDGE_URL ?? "http://127.0.0.1:18799").trim();
 
+  const sessionPath = overrides.biliSessionPath || defaultBiliSessionPath(dataRoot);
+  const resolveBiliCookie = () => {
+    if (overrides.biliCookie !== undefined) return String(overrides.biliCookie || "").trim();
+    if (process.env.BILI_COOKIE && process.env.BILI_COOKIE.trim()) return process.env.BILI_COOKIE.trim();
+    return loadSavedBiliSession(sessionPath)?.cookie || "";
+  };
+
   const config = {
     enabled: true,
     maxDurationSec: 7200,
@@ -107,7 +115,9 @@ export function createStandaloneRuntime(overrides = {}) {
     textlibHandoffEnabled: false,
     maxAsrSeconds: Number(process.env.MAX_ASR_SECONDS || 3600),
     asrChunkSeconds: Number(process.env.ASR_CHUNK_SECONDS || 120),
-    biliCookie: overrides.biliCookie ?? (process.env.BILI_COOKIE || ""),
+    get biliCookie() {
+      return resolveBiliCookie();
+    },
     cacheEnabled: true,
     cacheTtlHours: 168,
     cacheMaxEntries: 200,
@@ -236,9 +246,11 @@ export function createStandaloneRuntime(overrides = {}) {
   }
 
   function status() {
+    const saved = loadSavedBiliSession(sessionPath);
     return {
       standalone: true,
       hasBiliCookie: Boolean(config.biliCookie),
+      biliAccount: saved ? { mid: saved.mid, uname: saved.uname, updatedAt: saved.updatedAt } : null,
       ffmpeg: ffmpegBin || null,
       textlibRoot,
       dataRoot,
@@ -251,6 +263,7 @@ export function createStandaloneRuntime(overrides = {}) {
     ctx,
     engine,
     textlib: engine.textlib,
+    sessionPath,
     understand,
     status,
   };
