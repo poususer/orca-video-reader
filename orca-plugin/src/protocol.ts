@@ -30,6 +30,7 @@ export interface StatusOutput {
   biliUname: string
   biliMid: string
   ffmpegReady: boolean
+  ytDlpReady: boolean
   asrLocalReady: boolean
   asrCloudReady: boolean
   textlibRoot: string
@@ -79,7 +80,7 @@ declare module 'orca' {
       output: UnderstandOutput
     }
     'library.list': {
-      input?: { query?: string; platform?: 'all' | 'bilibili' | 'douyin'; limit?: number }
+      input?: { query?: string; platform?: 'all' | 'bilibili' | 'douyin' | 'other'; limit?: number }
       output: { items: LibraryItemSummary[] }
     }
     'library.show': {
@@ -100,6 +101,8 @@ declare module 'orca' {
         cleanedContent?: string
         digestContent?: string
         rawContent?: string
+        injectionFlagged?: boolean
+        injectionLines?: number[]
         message?: string
       }
     }

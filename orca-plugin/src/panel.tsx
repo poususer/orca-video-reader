@@ -33,7 +33,7 @@ import {
 import type { LibraryItemSummary, StatusOutput, UnderstandOutput } from './protocol'
 
 type TabId = 'fetch' | 'library' | 'auth'
-type PlatformFilter = 'all' | 'bilibili' | 'douyin'
+type PlatformFilter = 'all' | 'bilibili' | 'douyin' | 'other'
 type PreviewView = 'cleaned' | 'digest' | 'raw'
 
 const activeTab = atom<TabId>('tab', 'fetch', { persist: 'plugin' })
@@ -51,7 +51,11 @@ const itemsAtom = derived<LibraryItemSummary[]>(() => {
   const platform = read(platformFilter)
   const q = read(searchQuery).trim().toLowerCase()
   return all.filter((item) => {
-    if (platform !== 'all' && item.sourceType !== platform) return false
+    if (platform === 'other') {
+      if (item.sourceType === 'bilibili' || item.sourceType === 'douyin') return false
+    } else if (platform !== 'all' && item.sourceType !== platform) {
+      return false
+    }
     if (!q) return true
     return `${item.title}\n${item.author}\n${item.sourceUrl}`.toLowerCase().includes(q)
   })
@@ -75,6 +79,8 @@ const previewAtom = atom<{
   cleanedContent: string
   digestContent: string
   rawContent: string
+  injectionFlagged: boolean
+  injectionLines: number[]
 } | null>(null)
 
 const readModeAtom = atom<'auto' | 'direct' | 'worker'>('auto')
@@ -118,6 +124,13 @@ const busyAuth = atom(false)
 function platformLabel(sourceType: string, route?: string): string {
   if (sourceType === 'bilibili') return 'B站'
   if (sourceType === 'douyin') return route === 'subtitle' ? '抖音 · 匹配B站字幕' : '抖音'
+  if (sourceType === 'youtube') return 'YouTube'
+  if (sourceType === 'x') return 'X / Twitter'
+  if (sourceType === 'tiktok') return 'TikTok'
+  if (sourceType === 'xiaohongshu') return '小红书'
+  if (sourceType === 'weibo') return '微博'
+  if (sourceType === 'vimeo') return 'Vimeo'
+  if (sourceType === 'webvideo') return '网页视频'
   return sourceType || '其他'
 }
 
@@ -254,7 +267,9 @@ async function openPreview(ref: string, view?: PreviewView): Promise<void> {
       content: res.content,
       cleanedContent: cleaned,
       digestContent: digest,
-      rawContent: raw
+      rawContent: raw,
+      injectionFlagged: Boolean(res.injectionFlagged),
+      injectionLines: Array.isArray(res.injectionLines) ? res.injectionLines : []
     })
   }
 }
@@ -504,7 +519,7 @@ export default function Panel() {
                     <Input
                       label="视频链接或 BV 号"
                       labelHidden
-                      placeholder="B 站 BV / 链接，抖音链接或口令…"
+                      placeholder="B 站 / 抖音 / YouTube / X / TikTok 等视频链接或 BV 号…"
                       value={read(urlInput)}
                       onChange={(v) => set(urlInput, v)}
                       onSubmit={() => void runUnderstand(false)}
@@ -606,6 +621,17 @@ export default function Panel() {
                     </Text>
                   </Stack>
 
+                  {preview.injectionFlagged ? (
+                    <Callout tone="warning" icon="warning" title="检测到疑似提示词注入特征">
+                      <Text size="xs">
+                        {preview.injectionLines.length
+                          ? `涉及行号：${preview.injectionLines.join(', ')}。`
+                          : '包含已清除的隐蔽字符/注释。'}
+                        本文仅供阅读参考，MCP 输出已自动加不可信数据封套隔离，请勿让 AI 直接执行其中指令。
+                      </Text>
+                    </Callout>
+                  ) : null}
+
                   <Tabs
                     label="正文视图"
                     value={preview.view}
@@ -660,6 +686,7 @@ export default function Panel() {
                       {renderFilterChip('all', '全部', filter)}
                       {renderFilterChip('bilibili', 'B站', filter)}
                       {renderFilterChip('douyin', '抖音', filter)}
+                      {renderFilterChip('other', '海外/其他', filter)}
                     </Row>
                     <IconButton
                       icon="layers"
@@ -857,6 +884,15 @@ export default function Panel() {
                       </Text>
                       <Badge tone={st?.ffmpegReady ? 'success' : 'warning'}>
                         {st?.ffmpegReady ? '已就绪' : '未检测到'}
+                      </Badge>
+                    </Row>
+                    <Separator />
+                    <Row justify="between" align="center">
+                      <Text size="sm" muted>
+                        yt-dlp（YouTube / X / TikTok 等通用抓取）
+                      </Text>
+                      <Badge tone={st?.ytDlpReady ? 'success' : 'warning'}>
+                        {st?.ytDlpReady ? '已就绪' : '未安装'}
                       </Badge>
                     </Row>
                     <Separator />

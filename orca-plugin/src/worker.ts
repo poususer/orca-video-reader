@@ -5,6 +5,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import QRCode from 'qrcode'
 import { createStandaloneRuntime } from '../../src/runtime/standalone-ctx.js'
 import { clearBiliSession, createBiliQrLogin, pollBiliQrLogin } from '../../src/runtime/bili-auth.js'
+import { scanInjection } from '../../src/core/guard.js'
 import type { LibraryItemSummary, StatusOutput } from './protocol'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -58,6 +59,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       biliUname: String(st.biliAccount?.uname || ''),
       biliMid: st.biliAccount?.mid ? String(st.biliAccount.mid) : '',
       ffmpegReady: Boolean(st.ffmpeg),
+      ytDlpReady: Boolean(st.ytDlp),
       asrLocalReady: Boolean(st.asr?.localReady),
       asrCloudReady: Boolean(st.asr?.cloudReady),
       textlibRoot: String(st.textlibRoot || ''),
@@ -106,6 +108,11 @@ export default function activate(orca: OrcaWorkerApi): void {
     let rows = query ? rt.textlib.find(query, { limit: 500 }) || [] : rt.textlib.list({ limit: 500 }) || []
     if (platform === 'bilibili' || platform === 'douyin') {
       rows = rows.filter((row: Record<string, any>) => String(row.source_type || row.sourceType || '') === platform)
+    } else if (platform === 'other') {
+      rows = rows.filter((row: Record<string, any>) => {
+        const st = String(row.source_type || row.sourceType || '')
+        return st !== 'bilibili' && st !== 'douyin'
+      })
     }
     const digestSet = new Set<string>()
     try {
@@ -164,6 +171,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const activeContent =
       activeView === 'digest' ? digestContent : activeView === 'raw' ? rawContent : cleanedContent
     const lines = activeContent.split(/\r?\n/)
+    const hint = scanInjection(rawContent)
     return {
       ok: true,
       id: String(found.entry?.id || ref),
@@ -179,7 +187,9 @@ export default function activate(orca: OrcaWorkerApi): void {
       content: activeContent,
       cleanedContent,
       digestContent,
-      rawContent
+      rawContent,
+      injectionFlagged: Boolean(hint.flagged),
+      injectionLines: hint.lines
     }
   })
 

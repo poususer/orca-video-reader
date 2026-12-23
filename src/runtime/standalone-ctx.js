@@ -7,6 +7,7 @@ const execFileAsync = promisify(execFile);
 import { fileURLToPath } from "node:url";
 import { createCache } from "../core/cache.js";
 import { createEngine, normalizeInput } from "../core/engine.js";
+import { scanInjection } from "../core/guard.js";
 import { createAsrService } from "./asr.js";
 import { defaultBiliSessionPath, loadSavedBiliSession } from "./bili-auth.js";
 import {
@@ -19,6 +20,7 @@ import {
   saveUserSettings,
   toPublicSettings,
 } from "./cleaner.js";
+import { detectYtDlp, extractHttpUrl, fetchViaYtDlp, isBiliOrDouyinSource } from "./ytdlp.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
@@ -97,6 +99,7 @@ export function createStandaloneRuntime(overrides = {}) {
     (fs.existsSync(sharedAurabotTextlib) ? sharedAurabotTextlib : path.join(dataRoot, "textlib"));
 
   const ffmpegBin = detectFfmpeg(overrides.ffmpegPath || "");
+  const ytDlpBin = detectYtDlp(overrides.ytDlpPath || "");
   const bridgeUrl =
     overrides.bridgeUrl !== undefined
       ? String(overrides.bridgeUrl || "").trim()
@@ -224,9 +227,62 @@ export function createStandaloneRuntime(overrides = {}) {
 
   async function understand(source, opts = {}) {
     const target = String(source || "").trim();
-    if (!target) throw new Error("缺少 source（支持 B 站 BV/链接、抖音链接或口令）");
+    if (!target) throw new Error("缺少 source（支持 B 站 / 抖音 / YouTube / X / TikTok 等视频链接或 BV 号）");
     if (isLocalSource(target) && opts.allowLocal !== true) {
       throw new Error("为安全起见，MCP 工具默认仅支持网络链接、BV 号或分享口令，不读取任意本地文件路径");
+    }
+
+    // Global platform generic adapter via yt-dlp (YouTube, X/Twitter, TikTok, Vimeo, etc.)
+    if (!isBiliOrDouyinSource(target) && extractHttpUrl(target)) {
+      const r = await fetchViaYtDlp(target, {
+        ytDlpPath: ytDlpBin,
+        ffmpegBin,
+        ffmpegService,
+        asrService,
+        forceAsr: opts.forceAsr === true,
+        asrChunkSeconds: config.asrChunkSeconds,
+        maxAsrSeconds: config.maxAsrSeconds,
+        log: ctx.logger.warn,
+      });
+      const ingested = engine.textlib.ingest({
+        title: r.meta.title,
+        source_type: r.meta.platform,
+        platform: r.meta.platform,
+        author: r.meta.author,
+        source_url: r.meta.sourceUrl,
+        canonical_url: r.meta.sourceUrl,
+        route: r.route,
+        content_kind: r.route,
+        confidence: r.route === "subtitle" ? "high" : r.route === "asr" ? "medium" : "low",
+        language: r.language || "auto",
+        desc: r.meta.desc || "",
+        text: r.text,
+        limitations: r.limitations || [],
+        tags: [r.meta.platform, r.route, r.meta.author].filter(Boolean),
+      });
+      const archive = ingested?.id
+        ? {
+            id: ingested.id,
+            title: ingested.title || r.meta.title,
+            path: ingested.path,
+            relative: ingested.relative,
+            wordCount: ingested.word_count || r.text.length,
+          }
+        : findArchiveForUrl(r.meta.sourceUrl, r.meta.title);
+      const settings = loadUserSettings(dataRoot);
+      const digestInfo = archive?.id ? loadDigest(textlibRoot, archive.id) : null;
+      const injectionHint = scanInjection(r.text);
+      return {
+        ok: true,
+        via: "yt-dlp",
+        meta: r.meta,
+        route: r.route,
+        transcriptSource: r.transcriptSource,
+        chars: r.text.length,
+        archive,
+        injectionHint,
+        readStrategy: buildReadStrategy(r.text.length, settings, digestInfo, injectionHint),
+      };
     }
 
     try {
@@ -240,6 +296,7 @@ export function createStandaloneRuntime(overrides = {}) {
       const archive = findArchiveForUrl(r?.meta?.sourceUrl || target, r?.meta?.title || "");
       const settings = loadUserSettings(dataRoot);
       const digestInfo = archive?.id ? loadDigest(textlibRoot, archive.id) : null;
+      const injectionHint = scanInjection(text);
       return {
         ok: true,
         via: "standalone",
@@ -248,7 +305,8 @@ export function createStandaloneRuntime(overrides = {}) {
         transcriptSource: r?.transcript?.source || null,
         chars: text.length,
         archive,
-        readStrategy: buildReadStrategy(text.length, settings, digestInfo),
+        injectionHint,
+        readStrategy: buildReadStrategy(text.length, settings, digestInfo, injectionHint),
       };
     } catch (standaloneErr) {
       // Optional local bridge fallback when BILI_COOKIE is not configured in standalone .env
@@ -300,6 +358,7 @@ export function createStandaloneRuntime(overrides = {}) {
       hasBiliCookie: Boolean(config.biliCookie),
       biliAccount: saved ? { mid: saved.mid, uname: saved.uname, updatedAt: saved.updatedAt } : null,
       ffmpeg: ffmpegBin || null,
+      ytDlp: ytDlpBin || null,
       asr: asrService.status(),
       textlibRoot,
       dataRoot,
@@ -319,7 +378,7 @@ export function createStandaloneRuntime(overrides = {}) {
     updateSettings: (patch) => toPublicSettings(saveUserSettings(dataRoot, patch)),
     getDigest: (id) => loadDigest(textlibRoot, id),
     saveDigest: (id, content) => saveDigest(textlibRoot, id, content),
-    cleanMarkdown: (raw, sourceType) => cleanTranscriptMarkdown(raw, sourceType),
+    cleanMarkdown: (raw, sourceType, opts) => cleanTranscriptMarkdown(raw, sourceType, opts),
     dedupe: () => dedupeTextlib(engine.textlib),
     understand,
     status,

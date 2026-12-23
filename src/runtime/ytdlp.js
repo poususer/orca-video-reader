@@ -1,0 +1,349 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
+
+export function detectYtDlp(explicitPath = "") {
+  const candidates = [
+    explicitPath,
+    process.env.YTDLP_PATH || "",
+    path.join(os.homedir(), "AppData", "Local", "Programs", "Python", "Python313", "Scripts", "yt-dlp.exe"),
+    path.join(os.homedir(), "AppData", "Local", "Programs", "Python", "Python312", "Scripts", "yt-dlp.exe"),
+    path.join(os.homedir(), "AppData", "Local", "Programs", "Python", "Python311", "Scripts", "yt-dlp.exe"),
+  ].filter(Boolean);
+
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+
+  try {
+    const cmd = process.platform === "win32" ? "where" : "which";
+    const out = execFileSync(cmd, ["yt-dlp"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    const first = out.split(/\r?\n/).map((s) => s.trim()).find(Boolean);
+    if (first && fs.existsSync(first)) return first;
+  } catch {
+    // ignore
+  }
+  return "";
+}
+
+export function extractHttpUrl(source) {
+  const s = String(source || "").trim();
+  const m = s.match(/https?:\/\/[^\s，,；;。、"'）)]+/i);
+  return m ? m[0] : "";
+}
+
+export function isBiliOrDouyinSource(source) {
+  const s = String(source || "").trim();
+  if (!s) return false;
+  if (/^BV[0-9A-Za-z]{10}\b/i.test(s) || /^av\d+\b/i.test(s)) return true;
+  if (/(?:bilibili\.com|b23\.tv|douyin\.com|iesdouyin\.com)/i.test(s)) return true;
+  return false;
+}
+
+export function detectGenericPlatform(url) {
+  try {
+    const host = new URL(url).hostname.toLowerCase().replace(/^www\./, "");
+    if (host === "youtu.be" || host.endsWith("youtube.com")) return "youtube";
+    if (host === "x.com" || host === "twitter.com" || host.endsWith(".twitter.com") || host.endsWith(".x.com")) return "x";
+    if (host === "tiktok.com" || host.endsWith(".tiktok.com")) return "tiktok";
+    if (host === "vimeo.com" || host.endsWith(".vimeo.com")) return "vimeo";
+    if (host === "twitch.tv" || host.endsWith(".twitch.tv")) return "twitch";
+    if (host === "xiaohongshu.com" || host.endsWith(".xiaohongshu.com") || host === "xhslink.com") return "xiaohongshu";
+    if (host === "weibo.com" || host === "weibo.cn" || host.endsWith(".weibo.com")) return "weibo";
+    if (host === "instagram.com" || host.endsWith(".instagram.com")) return "instagram";
+    return "webvideo";
+  } catch {
+    return "webvideo";
+  }
+}
+
+function formatStamp(sec) {
+  const total = Math.max(0, Math.floor(Number(sec) || 0));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const pad = (n) => String(n).padStart(2, "0");
+  return h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+}
+
+function parseTimecodeToSec(tc) {
+  const cleaned = String(tc || "").trim().replace(",", ".");
+  const parts = cleaned.split(":").map((p) => Number(p));
+  if (parts.some((n) => !Number.isFinite(n))) return 0;
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  return parts[0] || 0;
+}
+
+/**
+ * 解析 WebVTT / SRT 字幕为带 [mm:ss] 时间戳的干净文本，并自动消除 YouTube 滚动自动字幕的重复行。
+ */
+export function parseSubtitleToTimestamped(rawSub) {
+  const text = String(rawSub || "").replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  const blocks = text.split(/\n{2,}/);
+  const out = [];
+  let prevLine = "";
+
+  for (const block of blocks) {
+    const lines = block
+      .split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (!lines.length) continue;
+    if (/^(?:WEBVTT|NOTE|STYLE|REGION|Kind:|Language:)/i.test(lines[0])) continue;
+
+    let timeIdx = lines.findIndex((l) => l.includes("-->"));
+    if (timeIdx < 0) continue;
+
+    const startTc = lines[timeIdx].split("-->")[0].trim();
+    const sec = parseTimecodeToSec(startTc);
+    const stamp = formatStamp(sec);
+
+    const contentLines = lines
+      .slice(timeIdx + 1)
+      .map((l) =>
+        l
+          .replace(/<\d{2}:\d{2}:\d{2}\.\d{3}>/g, "")
+          .replace(/<\/?[^>]+>/g, "")
+          .replace(/&nbsp;/gi, " ")
+          .replace(/&amp;/gi, "&")
+          .replace(/&lt;/gi, "<")
+          .replace(/&gt;/gi, ">")
+          .replace(/&#39;/g, "'")
+          .replace(/&quot;/g, '"')
+          .replace(/\s+/g, " ")
+          .trim()
+      )
+      .filter(Boolean);
+
+    if (!contentLines.length) continue;
+
+    for (const cl of contentLines) {
+      if (cl === prevLine) continue;
+      // YouTube rolling auto-captions often repeat the previous line as prefix of the next cue
+      if (prevLine && cl.startsWith(prevLine) && cl.length > prevLine.length) {
+        const delta = cl.slice(prevLine.length).trim();
+        if (delta) {
+          out.push(`[${stamp}] ${delta}`);
+          prevLine = cl;
+        }
+        continue;
+      }
+      out.push(`[${stamp}] ${cl}`);
+      prevLine = cl;
+    }
+  }
+
+  return out.join("\n").trim();
+}
+
+const LANG_PRIORITY = ["zh-Hans", "zh-CN", "zh-Hant", "zh-TW", "zh", "en", "en-US", "en-GB", "en-orig"];
+
+export function pickSubtitleLang(info) {
+  const sources = [
+    { kind: "manual", map: info?.subtitles },
+    { kind: "auto", map: info?.automatic_captions },
+  ];
+  for (const { kind, map } of sources) {
+    if (!map || typeof map !== "object") continue;
+    const keys = Object.keys(map).filter((k) => k !== "live_chat" && Array.isArray(map[k]) && map[k].length > 0);
+    if (!keys.length) continue;
+    for (const pref of LANG_PRIORITY) {
+      const hit = keys.find((k) => k.toLowerCase() === pref.toLowerCase());
+      if (hit) return { lang: hit, kind };
+    }
+    const zhPrefix = keys.find((k) => /^zh[-_]/i.test(k));
+    if (zhPrefix) return { lang: zhPrefix, kind };
+    const enPrefix = keys.find((k) => /^en[-_]/i.test(k));
+    if (enPrefix) return { lang: enPrefix, kind };
+    return { lang: keys[0], kind };
+  }
+  return null;
+}
+
+export async function fetchViaYtDlp(rawSource, opts = {}) {
+  const url = extractHttpUrl(rawSource);
+  if (!url || !/^https?:\/\//i.test(url)) {
+    throw new Error("无效的视频链接：仅支持 http/https 网络地址");
+  }
+  const ytDlpBin = detectYtDlp(opts.ytDlpPath || "");
+  if (!ytDlpBin) {
+    throw new Error("未检测到 yt-dlp（请安装 yt-dlp 或设置 YTDLP_PATH 以支持 YouTube/X/TikTok 等全球平台）");
+  }
+
+  const execOpts = {
+    encoding: "utf8",
+    maxBuffer: 32 * 1024 * 1024,
+    timeout: opts.timeoutMs || 180_000,
+    windowsHide: true,
+    env: { ...process.env },
+  };
+
+  // Step 1: Fetch metadata JSON
+  const { stdout: jsonOut } = await execFileAsync(
+    ytDlpBin,
+    ["--dump-single-json", "--no-playlist", "--skip-download", "--no-warnings", url],
+    execOpts
+  );
+  const info = JSON.parse(String(jsonOut || "{}").trim());
+  const platform = detectGenericPlatform(info.webpage_url || url);
+  const title = String(info.title || info.fulltitle || url).trim().slice(0, 140);
+  const author = String(info.uploader || info.channel || info.creator || "").trim().slice(0, 80);
+  const durationSec = Number(info.duration) || 0;
+  const desc = String(info.description || "").trim().slice(0, 4000);
+  const canonicalUrl = String(info.webpage_url || url).trim();
+
+  const meta = {
+    title,
+    author,
+    platform,
+    sourceUrl: canonicalUrl,
+    durationSec,
+    desc,
+  };
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vu-ytdlp-"));
+  try {
+    const subPick = !opts.forceAsr ? pickSubtitleLang(info) : null;
+
+    // Step 2: Try platform subtitles first (0 video download, 0 ASR cost)
+    if (subPick) {
+      const subArgs = [
+        "--no-playlist",
+        "--skip-download",
+        "--no-warnings",
+        subPick.kind === "manual" ? "--write-subs" : "--write-auto-subs",
+        "--sub-langs",
+        subPick.lang,
+        "--sub-format",
+        "vtt/srt/best",
+        "-o",
+        path.join(tmpDir, "sub.%(ext)s"),
+        canonicalUrl,
+      ];
+      try {
+        await execFileAsync(ytDlpBin, subArgs, execOpts);
+        const subFile = fs
+          .readdirSync(tmpDir)
+          .find((f) => /\.(vtt|srt)$/i.test(f));
+        if (subFile) {
+          const rawSub = fs.readFileSync(path.join(tmpDir, subFile), "utf8");
+          const parsed = parseSubtitleToTimestamped(rawSub);
+          if (parsed && parsed.length >= 20) {
+            return {
+              meta,
+              route: "subtitle",
+              transcriptSource: `yt-dlp:${subPick.kind}:${subPick.lang}`,
+              text: parsed,
+              language: subPick.lang,
+              limitations: subPick.kind === "auto" ? ["字幕由平台自动生成，可能存在少量识别误差"] : [],
+            };
+          }
+        }
+      } catch (e) {
+        opts.log?.(`[yt-dlp] subtitle fetch failed, falling back to audio ASR: ${e?.message || e}`);
+      }
+    }
+
+    // Step 3: Extract audio track and run dual-mode ASR (16kHz mono WAV chunks via ffmpeg)
+    if (opts.asrService && typeof opts.asrService.recognize === "function" && opts.ffmpegService) {
+      const audioArgs = [
+        "--no-playlist",
+        "--no-warnings",
+        "-x",
+        "--audio-format",
+        "wav",
+        "--audio-quality",
+        "0",
+        "-o",
+        path.join(tmpDir, "audio.%(ext)s"),
+      ];
+      if (opts.ffmpegBin) {
+        audioArgs.push("--ffmpeg-location", path.dirname(opts.ffmpegBin));
+      }
+      audioArgs.push(canonicalUrl);
+      await execFileAsync(ytDlpBin, audioArgs, { ...execOpts, timeout: 240_000 });
+
+      const audioFile = fs
+        .readdirSync(tmpDir)
+        .find((f) => /\.(wav|mp3|m4a|opus|webm|ogg)$/i.test(f));
+      if (audioFile) {
+        const audioPath = path.join(tmpDir, audioFile);
+        const chunkSec = Math.max(30, Number(opts.asrChunkSeconds) || 120);
+        const maxSec = Math.max(chunkSec, Number(opts.maxAsrSeconds) || 3600);
+        const chunkDir = path.join(tmpDir, "chunks");
+        fs.mkdirSync(chunkDir, { recursive: true });
+        await opts.ffmpegService.run(
+          [
+            "-y",
+            "-i",
+            audioPath,
+            "-t",
+            String(maxSec),
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-f",
+            "segment",
+            "-segment_time",
+            String(chunkSec),
+            "-c:a",
+            "pcm_s16le",
+            path.join(chunkDir, "chunk_%03d.wav"),
+          ],
+          { timeoutMs: 180_000 }
+        );
+        const chunks = fs
+          .readdirSync(chunkDir)
+          .filter((f) => f.endsWith(".wav"))
+          .sort();
+        const parts = [];
+        let lastEngine = "auto";
+        for (let i = 0; i < chunks.length; i++) {
+          const buf = fs.readFileSync(path.join(chunkDir, chunks[i]));
+          const res = await opts.asrService.recognize(buf, { filename: chunks[i] });
+          if (res?.engine) lastEngine = res.engine;
+          const t = String(res?.text || "").trim();
+          if (t) parts.push(`[${formatStamp(i * chunkSec)}] ${t}`);
+        }
+        const asrText = parts.join("\n").trim();
+        if (asrText) {
+          return {
+            meta,
+            route: "asr",
+            transcriptSource: `yt-dlp:asr:${lastEngine}`,
+            text: asrText,
+            language: "auto",
+            limitations: ["正文由音频语音识别（ASR）生成，专有名词可能存在少量同音误差"],
+          };
+        }
+      }
+    }
+
+    // Step 4: Metadata + description fallback
+    if (desc) {
+      return {
+        meta,
+        route: "webpage",
+        transcriptSource: "yt-dlp:metadata",
+        text: desc,
+        language: "auto",
+        limitations: ["该视频未提供可用字幕且未完成 ASR 转写，当前仅保存元数据与简介"],
+      };
+    }
+
+    throw new Error("未能从该视频提取到字幕或音频转写文本");
+  } finally {
+    try {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    } catch {
+      // ignore
+    }
+  }
+}

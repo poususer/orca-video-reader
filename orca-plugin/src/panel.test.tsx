@@ -35,6 +35,7 @@ function makeHost(removed: string[] = []) {
         biliUname: '',
         biliMid: '',
         ffmpegReady: true,
+        ytDlpReady: true,
         asrLocalReady: true,
         asrCloudReady: false,
         textlibRoot: '/tmp/textlib',
