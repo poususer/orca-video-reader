@@ -40,7 +40,7 @@ export function isBiliOrDouyinSource(source) {
   const s = String(source || "").trim();
   if (!s) return false;
   if (/^BV[0-9A-Za-z]{10}\b/i.test(s) || /^av\d+\b/i.test(s)) return true;
-  if (/(?:bilibili\.com|b23\.tv|douyin\.com|iesdouyin\.com)/i.test(s)) return true;
+  if (/(?:bilibili\.com|b23\.tv|bili2233\.cn|douyin\.com|iesdouyin\.com)/i.test(s)) return true;
   return false;
 }
 

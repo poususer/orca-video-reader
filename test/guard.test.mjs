@@ -124,7 +124,7 @@ test("saveDigest preserves code blocks and URLs while tagging untrusted frontmat
   }
 });
 
-test("sanitizeUntrusted handles U+0130 expansion and multiline Markdown images accurately", () => {
+test("sanitizeUntrusted handles U+0130 expansion, nested and multiline Markdown images accurately", () => {
   const dotted = "\u0130".repeat(50) + "<script>alert(1)</script>TAIL";
   const res1 = sanitizeUntrusted(dotted);
   assert.equal(res1.strippedHidden, true);
@@ -133,12 +133,18 @@ test("sanitizeUntrusted handles U+0130 expansion and multiline Markdown images a
   const multiImg = "before ![alt\ntext](https://evil.example/pixel.png) after";
   const res2 = sanitizeUntrusted(multiImg);
   assert.equal(res2.text, "before [图片已移除: alt text] after");
+
+  const nestedImg = "![outer ![inner](https://inner.example)](https://outer.example)";
+  const res3 = sanitizeUntrusted(nestedImg);
+  assert.ok(!res3.text.includes("https://inner.example"));
+  assert.ok(!/!\[[^\]]*\]\(https:\/\/outer\.example\)/.test(res3.text));
 });
 
 test("sanitizeUntrusted runs in linear time on 250KB adversarial inputs (ReDoS-safe)", () => {
   const payloads = [
     "![".repeat(125_000),
     "![a](".repeat(50_000),
+    "![a](\n".repeat(40_000) + ")",
     "<!-- ".repeat(40_000),
     "<script x>".repeat(25_000),
   ];

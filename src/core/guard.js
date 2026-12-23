@@ -96,7 +96,7 @@ function stripActiveHtmlTagsLinear(input) {
   return { text, stripped };
 }
 
-/** Strict O(n) Markdown image neutralizer: ![alt](url) -> [图片已移除: alt] (supports multiline alt, ReDoS-safe) */
+/** Strict O(n) Markdown image neutralizer: ![alt](url) -> [图片已移除: alt] (supports multiline alt, nested images, ReDoS-safe) */
 function neutralizeMarkdownImagesLinear(input) {
   let out = "";
   let pos = 0;
@@ -115,11 +115,11 @@ function neutralizeMarkdownImagesLinear(input) {
       break;
     }
     const closeBracket = cachedCloseBracket;
-    // If there is another "![" before closeBracket, advance to it so inner image can match without O(n^2)
+    // Escape outer "![" when another "![" appears before closeBracket so outer image cannot re-form after inner replacement
     const nestedStart = input.indexOf("![", start + 2);
     if (nestedStart !== -1 && nestedStart < closeBracket) {
-      out += input.slice(pos, nestedStart);
-      pos = nestedStart;
+      out += input.slice(pos, start) + "!\\[";
+      pos = start + 2;
       continue;
     }
     if (input[closeBracket + 1] !== "(") {
@@ -127,16 +127,30 @@ function neutralizeMarkdownImagesLinear(input) {
       pos = closeBracket + 1;
       continue;
     }
-    const closeParen = input.indexOf(")", closeBracket + 2);
+    // Scan for ")" strictly within the current line (URL destination cannot span newlines)
+    let closeParen = -1;
+    let i = closeBracket + 2;
+    while (i < input.length) {
+      const ch = input.charCodeAt(i);
+      if (ch === 41) { // ')'
+        closeParen = i;
+        break;
+      }
+      if (ch === 10 || ch === 13) { // '\n' or '\r'
+        break;
+      }
+      i++;
+    }
     if (closeParen === -1) {
-      out += input.slice(pos);
-      break;
+      out += input.slice(pos, i);
+      pos = i;
+      continue;
     }
     const alt = input.slice(start + 2, closeBracket);
     const urlPart = input.slice(closeBracket + 2, closeParen).trim();
-    if (!urlPart || /[\r\n]/.test(urlPart)) {
-      out += input.slice(pos, closeBracket + 2);
-      pos = closeBracket + 2;
+    if (!urlPart) {
+      out += input.slice(pos, closeParen + 1);
+      pos = closeParen + 1;
       continue;
     }
     out += input.slice(pos, start);
