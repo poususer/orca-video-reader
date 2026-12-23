@@ -7,6 +7,10 @@ export const DEFAULT_SETTINGS = {
   douyinMatchBilibili: true,
   fetchComments: false,
   fetchDanmaku: false,
+  asrMode: "auto", // "auto" | "cloud" | "local"
+  asrApiBase: "https://api.siliconflow.cn/v1",
+  asrApiKey: "",
+  asrModel: "FunAudioLLM/SenseVoiceSmall",
 };
 
 export function settingsFilePath(dataRoot) {
@@ -24,7 +28,11 @@ export function loadUserSettings(dataRoot) {
     const douyinMatchBilibili = typeof raw?.douyinMatchBilibili === "boolean" ? raw.douyinMatchBilibili : DEFAULT_SETTINGS.douyinMatchBilibili;
     const fetchComments = typeof raw?.fetchComments === "boolean" ? raw.fetchComments : DEFAULT_SETTINGS.fetchComments;
     const fetchDanmaku = typeof raw?.fetchDanmaku === "boolean" ? raw.fetchDanmaku : DEFAULT_SETTINGS.fetchDanmaku;
-    return { readMode, workerThresholdChars, douyinMatchBilibili, fetchComments, fetchDanmaku };
+    const asrMode = ["auto", "cloud", "local"].includes(raw?.asrMode) ? raw.asrMode : DEFAULT_SETTINGS.asrMode;
+    const asrApiBase = typeof raw?.asrApiBase === "string" && raw.asrApiBase.trim() ? raw.asrApiBase.trim() : DEFAULT_SETTINGS.asrApiBase;
+    const asrApiKey = typeof raw?.asrApiKey === "string" ? raw.asrApiKey.trim() : "";
+    const asrModel = typeof raw?.asrModel === "string" && raw.asrModel.trim() ? raw.asrModel.trim() : DEFAULT_SETTINGS.asrModel;
+    return { readMode, workerThresholdChars, douyinMatchBilibili, fetchComments, fetchDanmaku, asrMode, asrApiBase, asrApiKey, asrModel };
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
@@ -51,10 +59,37 @@ export function saveUserSettings(dataRoot, patch = {}) {
   if (typeof patch.fetchDanmaku === "boolean") {
     next.fetchDanmaku = patch.fetchDanmaku;
   }
+  if (patch.asrMode && ["auto", "cloud", "local"].includes(patch.asrMode)) {
+    next.asrMode = patch.asrMode;
+  }
+  if (typeof patch.asrApiBase === "string" && patch.asrApiBase.trim()) {
+    next.asrApiBase = patch.asrApiBase.trim();
+  }
+  if (typeof patch.asrApiKey === "string") {
+    next.asrApiKey = patch.asrApiKey.trim();
+  }
+  if (typeof patch.asrModel === "string" && patch.asrModel.trim()) {
+    next.asrModel = patch.asrModel.trim();
+  }
   const p = settingsFilePath(dataRoot);
   fs.mkdirSync(path.dirname(p), { recursive: true });
   fs.writeFileSync(p, JSON.stringify(next, null, 2) + "\n", "utf8");
   return next;
+}
+
+export function toPublicSettings(settings) {
+  const s = settings || DEFAULT_SETTINGS;
+  return {
+    readMode: s.readMode,
+    workerThresholdChars: s.workerThresholdChars,
+    douyinMatchBilibili: s.douyinMatchBilibili,
+    fetchComments: s.fetchComments,
+    fetchDanmaku: s.fetchDanmaku,
+    asrMode: s.asrMode || "auto",
+    asrApiBase: s.asrApiBase || DEFAULT_SETTINGS.asrApiBase,
+    asrModel: s.asrModel || DEFAULT_SETTINGS.asrModel,
+    hasAsrApiKey: Boolean(s.asrApiKey || process.env.ASR_API_KEY),
+  };
 }
 
 export function digestFilePath(textlibRoot, id) {

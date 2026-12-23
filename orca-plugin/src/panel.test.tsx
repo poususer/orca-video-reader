@@ -35,6 +35,8 @@ function makeHost(removed: string[] = []) {
         biliUname: '',
         biliMid: '',
         ffmpegReady: true,
+        asrLocalReady: true,
+        asrCloudReady: false,
         textlibRoot: '/tmp/textlib',
         itemCount: items.length,
         bridgeFallbackUrl: '',
@@ -43,7 +45,11 @@ function makeHost(removed: string[] = []) {
           workerThresholdChars: 5000,
           douyinMatchBilibili: true,
           fetchComments: false,
-          fetchDanmaku: false
+          fetchDanmaku: false,
+          asrMode: 'auto',
+          asrApiBase: 'https://api.siliconflow.cn/v1',
+          asrModel: 'FunAudioLLM/SenseVoiceSmall',
+          hasAsrApiKey: false
         }
       }),
       'library.list': () => ({ items: items.filter((i) => !removed.includes(i.id)) }),

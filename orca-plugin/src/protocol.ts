@@ -17,6 +17,11 @@ export interface ReadSettings {
   douyinMatchBilibili: boolean
   fetchComments: boolean
   fetchDanmaku: boolean
+  asrMode: 'auto' | 'cloud' | 'local'
+  asrApiBase: string
+  asrModel: string
+  hasAsrApiKey: boolean
+  asrApiKey?: string
 }
 
 export interface StatusOutput {
@@ -24,6 +29,8 @@ export interface StatusOutput {
   biliUname: string
   biliMid: string
   ffmpegReady: boolean
+  asrLocalReady: boolean
+  asrCloudReady: boolean
   textlibRoot: string
   itemCount: number
   bridgeFallbackUrl: string

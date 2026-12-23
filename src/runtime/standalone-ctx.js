@@ -7,6 +7,7 @@ const execFileAsync = promisify(execFile);
 import { fileURLToPath } from "node:url";
 import { createCache } from "../core/cache.js";
 import { createEngine, normalizeInput } from "../core/engine.js";
+import { createAsrService } from "./asr.js";
 import { defaultBiliSessionPath, loadSavedBiliSession } from "./bili-auth.js";
 import {
   buildReadStrategy,
@@ -16,6 +17,7 @@ import {
   loadUserSettings,
   saveDigest,
   saveUserSettings,
+  toPublicSettings,
 } from "./cleaner.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -161,10 +163,17 @@ export function createStandaloneRuntime(overrides = {}) {
           }),
       }
     : null;
+  const asrService = createAsrService({
+    dataRoot,
+    getSettings: () => loadUserSettings(dataRoot),
+    pythonPath: overrides.asrPythonPath || "",
+    modelDir: overrides.asrModelDir || "",
+  });
   const services = new Map();
   if (ffmpegService) {
     services.set("ffmpeg", ffmpegService);
   }
+  services.set("asr", asrService);
 
   const ctx = {
     config,
@@ -291,10 +300,11 @@ export function createStandaloneRuntime(overrides = {}) {
       hasBiliCookie: Boolean(config.biliCookie),
       biliAccount: saved ? { mid: saved.mid, uname: saved.uname, updatedAt: saved.updatedAt } : null,
       ffmpeg: ffmpegBin || null,
+      asr: asrService.status(),
       textlibRoot,
       dataRoot,
       bridgeFallbackUrl: bridgeUrl || null,
-      settings,
+      settings: toPublicSettings(settings),
       engine: engine.status(),
     };
   }
@@ -302,10 +312,11 @@ export function createStandaloneRuntime(overrides = {}) {
   return {
     ctx,
     engine,
+    asr: asrService,
     textlib: engine.textlib,
     sessionPath,
-    getSettings: () => loadUserSettings(dataRoot),
-    updateSettings: (patch) => saveUserSettings(dataRoot, patch),
+    getSettings: () => toPublicSettings(loadUserSettings(dataRoot)),
+    updateSettings: (patch) => toPublicSettings(saveUserSettings(dataRoot, patch)),
     getDigest: (id) => loadDigest(textlibRoot, id),
     saveDigest: (id, content) => saveDigest(textlibRoot, id, content),
     cleanMarkdown: (raw, sourceType) => cleanTranscriptMarkdown(raw, sourceType),

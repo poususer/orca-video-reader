@@ -83,6 +83,11 @@ const thresholdInputAtom = atom('5000')
 const douyinMatchAtom = atom(true)
 const fetchCommentsAtom = atom(false)
 const fetchDanmakuAtom = atom(false)
+const asrModeAtom = atom<'auto' | 'cloud' | 'local'>('auto')
+const asrApiBaseAtom = atom('https://api.siliconflow.cn/v1')
+const asrModelAtom = atom('FunAudioLLM/SenseVoiceSmall')
+const asrApiKeyInputAtom = atom('')
+const hasAsrApiKeyAtom = atom(false)
 const settingsSavedTip = atom('')
 
 const qrState = atom<{
@@ -126,6 +131,10 @@ async function refreshAll(): Promise<void> {
     set(douyinMatchAtom, st.settings.douyinMatchBilibili !== false)
     set(fetchCommentsAtom, st.settings.fetchComments === true)
     set(fetchDanmakuAtom, st.settings.fetchDanmaku === true)
+    set(asrModeAtom, st.settings.asrMode || 'auto')
+    set(asrApiBaseAtom, st.settings.asrApiBase || 'https://api.siliconflow.cn/v1')
+    set(asrModelAtom, st.settings.asrModel || 'FunAudioLLM/SenseVoiceSmall')
+    set(hasAsrApiKeyAtom, Boolean(st.settings.hasAsrApiKey))
   }
 }
 
@@ -134,24 +143,25 @@ async function saveReadSettings(patchOverride?: {
   douyinMatchBilibili?: boolean
   fetchComments?: boolean
   fetchDanmaku?: boolean
+  asrMode?: 'auto' | 'cloud' | 'local'
 }): Promise<void> {
   const mode = patchOverride?.readMode ?? read(readModeAtom)
   const matchBili = patchOverride?.douyinMatchBilibili ?? read(douyinMatchAtom)
   const comments = patchOverride?.fetchComments ?? read(fetchCommentsAtom)
   const danmaku = patchOverride?.fetchDanmaku ?? read(fetchDanmakuAtom)
+  const asrMode = patchOverride?.asrMode ?? read(asrModeAtom)
   const threshold = Number(read(thresholdInputAtom))
-  const patch: {
-    readMode: 'auto' | 'direct' | 'worker'
-    workerThresholdChars?: number
-    douyinMatchBilibili: boolean
-    fetchComments: boolean
-    fetchDanmaku: boolean
-  } = {
+  const apiKey = read(asrApiKeyInputAtom).trim()
+  const patch: Record<string, any> = {
     readMode: mode,
     douyinMatchBilibili: matchBili,
     fetchComments: comments,
-    fetchDanmaku: danmaku
+    fetchDanmaku: danmaku,
+    asrMode,
+    asrApiBase: read(asrApiBaseAtom).trim(),
+    asrModel: read(asrModelAtom).trim()
   }
+  if (apiKey) patch.asrApiKey = apiKey
   if (Number.isFinite(threshold) && threshold >= 500) {
     patch.workerThresholdChars = Math.round(threshold)
   }
@@ -162,7 +172,13 @@ async function saveReadSettings(patchOverride?: {
     set(douyinMatchAtom, res.settings.douyinMatchBilibili)
     set(fetchCommentsAtom, res.settings.fetchComments)
     set(fetchDanmakuAtom, res.settings.fetchDanmaku)
+    set(asrModeAtom, res.settings.asrMode)
+    set(asrApiBaseAtom, res.settings.asrApiBase)
+    set(asrModelAtom, res.settings.asrModel)
+    set(hasAsrApiKeyAtom, Boolean(res.settings.hasAsrApiKey))
+    if (apiKey) set(asrApiKeyInputAtom, '')
     set(settingsSavedTip, `已保存 · 分流阈值 ${res.settings.workerThresholdChars} 字`)
+    await refreshAll()
   }
 }
 
@@ -561,9 +577,43 @@ export default function Panel() {
                         onChange={(v) => set(thresholdInputAtom, v)}
                         onSubmit={() => void saveReadSettings()}
                       />
+                      <Separator />
+                      <Select
+                        label="语音转写（ASR）模式"
+                        value={read(asrModeAtom)}
+                        options={[
+                          { value: 'auto', label: '自动（有云端 Key 优先云端，否则本机离线 SenseVoice）' },
+                          { value: 'cloud', label: '仅云端 API（OpenAI 兼容，速度最快）' },
+                          { value: 'local', label: '仅本机离线（SenseVoice int8，0 费用不出本机）' }
+                        ]}
+                        onChange={(v) => {
+                          const mode = v as 'auto' | 'cloud' | 'local'
+                          set(asrModeAtom, mode)
+                          void saveReadSettings({ asrMode: mode })
+                        }}
+                      />
+                      <Input
+                        label="云端 ASR 接口地址（OpenAI 兼容）"
+                        placeholder="https://api.siliconflow.cn/v1"
+                        value={read(asrApiBaseAtom)}
+                        onChange={(v) => set(asrApiBaseAtom, v)}
+                      />
+                      <Input
+                        label="云端 ASR 模型"
+                        placeholder="FunAudioLLM/SenseVoiceSmall"
+                        value={read(asrModelAtom)}
+                        onChange={(v) => set(asrModelAtom, v)}
+                      />
+                      <Input
+                        label={read(hasAsrApiKeyAtom) ? '云端 ASR API Key（已配置，留空保持不变）' : '云端 ASR API Key（可选，留空走本机离线）'}
+                        placeholder="sk-..."
+                        value={read(asrApiKeyInputAtom)}
+                        onChange={(v) => set(asrApiKeyInputAtom, v)}
+                        onSubmit={() => void saveReadSettings()}
+                      />
                       <Row justify="between" align="center">
                         <Button size="sm" variant="outline" icon="check" onPress={() => void saveReadSettings()}>
-                          保存阈值
+                          保存设置
                         </Button>
                         {read(settingsSavedTip) ? (
                           <Text muted size="xs">
@@ -760,6 +810,24 @@ export default function Panel() {
                       </Text>
                       <Badge tone={st?.ffmpegReady ? 'success' : 'warning'}>
                         {st?.ffmpegReady ? '已就绪' : '未检测到'}
+                      </Badge>
+                    </Row>
+                    <Separator />
+                    <Row justify="between" align="center">
+                      <Text size="sm" muted>
+                        本机离线语音转写（SenseVoice）
+                      </Text>
+                      <Badge tone={st?.asrLocalReady ? 'success' : 'warning'}>
+                        {st?.asrLocalReady ? '已就绪' : '未安装'}
+                      </Badge>
+                    </Row>
+                    <Separator />
+                    <Row justify="between" align="center">
+                      <Text size="sm" muted>
+                        云端语音转写 API
+                      </Text>
+                      <Badge tone={st?.asrCloudReady ? 'success' : 'neutral'}>
+                        {st?.asrCloudReady ? '已配置' : '未配置（默认走本机）'}
                       </Badge>
                     </Row>
                     <Separator />

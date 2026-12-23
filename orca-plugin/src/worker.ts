@@ -58,6 +58,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       biliUname: String(st.biliAccount?.uname || ''),
       biliMid: st.biliAccount?.mid ? String(st.biliAccount.mid) : '',
       ffmpegReady: Boolean(st.ffmpeg),
+      asrLocalReady: Boolean(st.asr?.localReady),
+      asrCloudReady: Boolean(st.asr?.cloudReady),
       textlibRoot: String(st.textlibRoot || ''),
       itemCount: count,
       bridgeFallbackUrl: String(st.bridgeFallbackUrl || ''),

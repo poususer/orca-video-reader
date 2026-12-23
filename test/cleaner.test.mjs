@@ -85,6 +85,10 @@ test("settings persistence, digest reuse, and read strategy follow custom thresh
       douyinMatchBilibili: true,
       fetchComments: false,
       fetchDanmaku: false,
+      asrMode: "auto",
+      asrApiBase: "https://api.siliconflow.cn/v1",
+      asrApiKey: "",
+      asrModel: "FunAudioLLM/SenseVoiceSmall",
     });
     const updated = saveUserSettings(tmpDir, {
       readMode: "auto",
