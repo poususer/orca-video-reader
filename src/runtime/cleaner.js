@@ -100,15 +100,36 @@ export function cleanTranscriptMarkdown(rawMarkdown, sourceType = "") {
   let body = String(rawMarkdown || "");
   // Strip YAML frontmatter if present
   body = body.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n*/, "");
-  // Strip auto-generated placeholder sections (## 一句话 / ## 关键结论 / ## 画面描述 if empty)
-  body = body.replace(/^## 一句话\r?\n[\s\S]*?(?=\r?\n## |\r?\n*$)/gm, "");
-  body = body.replace(/^## 关键结论\r?\n[\s\S]*?(?=\r?\n## |\r?\n*$)/gm, "");
-  body = body.replace(/^## 画面描述\r?\n（无画面描述）\r?\n*/gm, "");
-  body = body.replace(/^## 原文链接\r?\n[\s\S]*?(?=\r?\n## |\r?\n*$)/gm, "");
+  // Strip top-level "# Title" line (title is already rendered in the detail header)
+  body = body.replace(/^#\s+[^\r\n]+\r?\n+/, "");
 
-  const lines = body.split(/\r?\n/);
+  // Split by "## " sections and drop redundant template boilerplate sections
+  const dropSections = new Set(["一句话", "关键结论", "原文链接", "来源与局限"]);
+  const rawSections = body.split(/(?=^##\s+)/m);
+  const keptSections = [];
+  for (const sec of rawSections) {
+    const trimmed = sec.trim();
+    if (!trimmed) continue;
+    const hm = trimmed.match(/^##\s+([^\r\n]+)\r?\n?([\s\S]*)$/);
+    if (!hm) {
+      keptSections.push(trimmed);
+      continue;
+    }
+    const heading = hm[1].trim();
+    const content = hm[2].trim();
+    if (dropSections.has(heading)) continue;
+    if (heading === "画面描述" && (!content || content === "（无画面描述）")) continue;
+    if (heading === "正文 / 字幕") {
+      // Drop the redundant "## 正文 / 字幕" label itself so the reader sees clean body directly
+      if (content) keptSections.push(content);
+    } else {
+      keptSections.push(`## ${heading}\n\n${content}`);
+    }
+  }
 
-  // Detect Douyin webpage noise and strip sidebar recommendations + UI labels
+  const lines = keptSections.join("\n\n").split(/\r?\n/);
+
+  // Detect Douyin webpage noise and strip sidebar recommendations + UI labels + duplicate comments
   const isDouyinWeb =
     sourceType === "douyin" ||
     lines.some((l) => l.trim() === "开启读屏标签" || l.trim() === "页面文字：开启读屏标签");
@@ -152,24 +173,44 @@ export function cleanTranscriptMarkdown(rawMarkdown, sourceType = "") {
       "回复",
       "点击加载更多",
       "请先登录后发表评论",
+      "大家都在搜：",
       "...",
     ]);
     const cleanedLines = [];
     let inSidebarRecommend = false;
+    let seenHotComments = false;
+    let skipDuplicateComments = false;
     for (const line of lines) {
       const t = line.trim();
+      if (t === "热评：") {
+        seenHotComments = true;
+        cleanedLines.push("### 精选热评");
+        continue;
+      }
       if (t === "推荐视频") {
         inSidebarRecommend = true;
         continue;
       }
-      if (inSidebarRecommend && (t === "全部评论" || t.startsWith("## "))) {
+      if (t === "全部评论") {
         inSidebarRecommend = false;
-        if (t === "全部评论") continue;
+        // Douyin webpage repeats the exact same top comments under "全部评论"
+        if (seenHotComments) {
+          skipDuplicateComments = true;
+        }
+        continue;
       }
-      if (inSidebarRecommend) continue;
+      if (t.startsWith("## ")) {
+        inSidebarRecommend = false;
+        skipDuplicateComments = false;
+      }
+      if (inSidebarRecommend || skipDuplicateComments) continue;
       if (noiseExact.has(t)) continue;
       if (/^展开\d+条回复$/.test(t)) continue;
       if (/^\d+$/.test(t)) continue;
+      if (t === "章节要点") {
+        cleanedLines.push("### 章节要点");
+        continue;
+      }
       cleanedLines.push(line);
     }
     return cleanedLines.join("\n").replace(/\n{3,}/g, "\n\n").trim();

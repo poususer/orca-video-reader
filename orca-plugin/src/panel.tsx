@@ -581,46 +581,28 @@ export default function Panel() {
           <Tab value="library" label="文本库" icon="book">
             <Box paddingY="sm">
               {preview ? (
-                <Stack gap="md">
+                <Stack gap="sm">
                   <Row justify="between" align="center">
-                    <Button variant="ghost" size="sm" icon="collapse" onPress={closePreview}>
-                      返回列表
+                    <Button variant="ghost" size="sm" onPress={closePreview}>
+                      ← 返回列表
                     </Button>
+                    {preview.sourceUrl ? (
+                      <Link href={preview.sourceUrl}>查看原视频 ↗</Link>
+                    ) : null}
                   </Row>
 
-                  <Box padding="md" radius="lg" border background="card">
-                    <Stack gap="sm">
-                      <Heading level={3}>{preview.title}</Heading>
-                      <Row gap="xs" align="center" wrap>
-                        {preview.author ? <Badge tone="neutral">{preview.author}</Badge> : null}
-                        <Badge tone="accent">{platformLabel(preview.sourceType, preview.route)}</Badge>
-                        <Text size="xs" muted>
-                          共 {preview.totalLines} 行
-                        </Text>
-                      </Row>
-                      {preview.sourceUrl ? (
-                        <Row>
-                          <Box
-                            direction="row"
-                            align="center"
-                            gap="xs"
-                            paddingX="sm"
-                            paddingY="xs"
-                            radius="full"
-                            border
-                            background="muted"
-                          >
-                            <Link href={preview.sourceUrl}>查看原视频 ↗</Link>
-                            {hostOf(preview.sourceUrl) ? (
-                              <Text size="xs" muted>
-                                {hostOf(preview.sourceUrl)}
-                              </Text>
-                            ) : null}
-                          </Box>
-                        </Row>
-                      ) : null}
-                    </Stack>
-                  </Box>
+                  <Stack gap="xs">
+                    <Heading level={2}>{preview.title}</Heading>
+                    <Text size="xs" muted>
+                      {[
+                        preview.author,
+                        platformLabel(preview.sourceType, preview.route),
+                        `${preview.totalLines} 行`
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </Text>
+                  </Stack>
 
                   <Tabs
                     label="正文视图"
@@ -628,16 +610,14 @@ export default function Panel() {
                     onChange={(v) => switchPreviewView(v as PreviewView)}
                   >
                     <Tab value="cleaned" label="清洗后正文">
-                      <Box paddingY="sm">
-                        <Box padding="md" radius="md" border background="card" maxHeight={560} scroll="y">
-                          <Markdown content={preview.cleanedContent} />
-                        </Box>
+                      <Box paddingY="sm" maxHeight={600} scroll="y">
+                        <Markdown content={preview.cleanedContent} />
                       </Box>
                     </Tab>
                     <Tab value="digest" label={preview.hasDigest ? '提纯要点 ✓' : '提纯要点'}>
                       <Box paddingY="sm">
                         {preview.hasDigest && preview.digestContent ? (
-                          <Box padding="md" radius="md" border="accent" background="accent" maxHeight={560} scroll="y">
+                          <Box padding="md" radius="md" border="accent" background="accent" maxHeight={600} scroll="y">
                             <Markdown content={preview.digestContent} />
                           </Box>
                         ) : (

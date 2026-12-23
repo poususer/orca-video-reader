@@ -161,7 +161,7 @@ test('library detail: friendly "view original" chip, no raw URL text, no delete 
   assert.ok(!chip.text.includes('https://'))
   assert.equal(view.find({ text: /打开原视频/ }), null)
   assert.equal(view.find({ type: 'Button', text: /删除/ }), null)
-  assert.ok(view.find({ type: 'Button', text: '返回列表' }))
+  assert.ok(view.find({ type: 'Button', text: /返回列表/ }))
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.warnings, [])
   await view.unmount()
