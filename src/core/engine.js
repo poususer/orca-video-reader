@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
+import { inflateRawSync } from "node:zlib";
 import { assertPublicUrl, fetchGuarded } from './net.js';
 import { cacheKey } from './cache.js';
 import { createTextLib } from './textlib.js';
@@ -326,7 +327,7 @@ function normalizeDouyinItem(raw, kind) {
   const durationSec = Number.isFinite(durMs) && durMs > 0 ? Math.round(durMs / 100) / 10 : null;
   const id = String(raw?.aweme_id || raw?.group_id_str || "").trim();
   const firstLine = desc.split(/\n/)[0].trim();
-  const title = firstLine.slice(0, 80) || (kind === "note" ? "\u6296\u97F3\u56FE\u6587" : "\u6296\u97F3\u89C6\u9891");
+  const title = firstLine.slice(0, 140) || (kind === "note" ? "\u6296\u97F3\u56FE\u6587" : "\u6296\u97F3\u89C6\u9891");
   return {
     id,
     kind,
@@ -498,7 +499,9 @@ function resultCacheKey(identity, cfg = {}, options = {}) {
       wvp: shortHash(cfg.webVisualPrompt || ""),
       wvmt: cfg.webVisualMaxTokens,
       wi: cfg.webImages,
-      dmb: options.skipBiliMatch === true ? false : cfg.douyinMatchBilibili !== false
+      dmb: options.skipBiliMatch === true ? false : cfg.douyinMatchBilibili !== false,
+      fcm: options.fetchComments ?? cfg.fetchComments === true,
+      fdm: options.fetchDanmaku ?? cfg.fetchDanmaku === true
     }
   ]);
 }
@@ -1029,6 +1032,66 @@ async function biliPlayurl({ bvid, cid }, cookie = "", options = {}) {
     bandwidth: Number(a?.bandwidth) || 0
   }));
   return { video, audio };
+}
+const DANMAKU_FILLER_RE = /^(?:哈哈+|呵+|嘿+|6+|233+|awsl|yyds|nb|牛逼?|太强了?|好棒啊?|好厉害|来了|前排|第一|打卡|催更|学到了|感谢分享|谢谢up|感谢up|谢谢大佬|收藏了|三连了?|已三连|支持|打卡学习|mark|码住|好耶|确实|真实|哈哈哈哈.*|讲得很好.*|赞+|.*(?:半夜|凌晨)?\d+点.*\d+人.*|\d+人正在看.*)$/i;
+function formatSecStamp(sec) {
+  const t = Math.max(0, Math.floor(Number(sec) || 0));
+  const mm = String(Math.floor(t / 60)).padStart(2, "0");
+  const ss = String(t % 60).padStart(2, "0");
+  return `${mm}:${ss}`;
+}
+async function biliComments(aid, cookie = "", options = {}) {
+  if (!aid) return [];
+  const data = await biliJson("/x/v2/reply", { type: 1, oid: aid, sort: 2, ps: 12, pn: 1 }, cookie, options);
+  const raw = Array.isArray(data?.replies) ? data.replies : [];
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const r of raw) {
+    const msg = String(r?.content?.message || "").replace(/\[[^\]]{1,12}\]/g, "").replace(/\s+/g, " ").trim();
+    if (msg.length < 5) continue;
+    const key = msg.slice(0, 60).toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      like: Number(r?.like) || 0,
+      uname: String(r?.member?.uname || "").trim(),
+      message: msg.slice(0, 300)
+    });
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+async function biliDanmaku(cid, cookie = "", options = {}) {
+  if (!cid) return [];
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const res = await fetchImpl(`https://api.bilibili.com/x/v1/dm/list.so?oid=${encodeURIComponent(String(cid))}`, {
+    headers: biliRequestHeaders(cookie),
+    signal: AbortSignal.timeout(15e3)
+  });
+  if (!res.ok) return [];
+  const buf = Buffer.from(await res.arrayBuffer());
+  let xml = buf.toString("utf8");
+  if (!xml.includes("<d ")) {
+    try {
+      xml = inflateRawSync(buf).toString("utf8");
+    } catch {
+      return [];
+    }
+  }
+  const seen = /* @__PURE__ */ new Set();
+  const list = [];
+  for (const m of xml.matchAll(/<d p="([^"]+)">([^<]+)<\/d>/g)) {
+    const tSec = Math.round(Number(String(m[1]).split(",")[0]) || 0);
+    const text = stripHtml(m[2]).replace(/\s+/g, " ").trim();
+    if (text.length < 6) continue;
+    if (DANMAKU_FILLER_RE.test(text)) continue;
+    const key = text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    list.push({ tSec, stamp: formatSecStamp(tSec), text: text.slice(0, 120) });
+  }
+  list.sort((a, b) => a.tSec - b.tSec);
+  return list.slice(0, 25);
 }
 function createEngine({ ctx, log = () => {
 }, cache, fetchImpl }) {
@@ -1720,15 +1783,13 @@ ${String(f.body.content).slice(0, 8e3)}`);
     });
     limitsCheck(meta, inp);
     const textParts = [];
-    if (item.author) textParts.push(`\u4F5C\u8005\uFF1A${item.author}`);
-    if (item.desc) textParts.push(`\u6B63\u6587\uFF1A${item.desc}`);
+    if (item.desc) textParts.push(item.desc);
     let asrText = "";
     if (options.forceAsr === true || c.preferAsr !== false) {
       const r = await runAsr(inp, meta, options, tried, chosen, tempPath);
       if (r) asrText = r.text;
     }
-    const transcriptText = [textParts.join("\n"), asrText ? `\u8BED\u97F3\u8F6C\u5199\uFF1A
-${asrText}` : ""].filter(Boolean).join("\n").slice(0, 6e4);
+    const transcriptText = [textParts.join("\n"), asrText].filter(Boolean).join("\n\n").slice(0, 6e4);
     let visual = { description: null, frames: [] };
     const wantVisual = options.needsVisual === true || keywordHit(`${meta.title || ""} ${meta.author || ""}`) || !transcriptText && c.autoVisual !== false;
     if (wantVisual) {
@@ -1952,6 +2013,7 @@ ${shot.comments.join("\n")}`);
         meta.__cid = cid;
         meta.title = page?.part && info.pages.length > 1 ? `${info.title} - ${page.part}` : info.title || null;
         meta.author = info.author || null;
+        meta.desc = info.desc ? String(info.desc).trim().slice(0, 1200) : null;
         meta.durationSec = Number(page?.duration || info.duration) || null;
         meta.sourceUrl = info.bvid ? `https://www.bilibili.com/video/${info.bvid}` : null;
       } else if (inp.kind === "local") {
@@ -2044,7 +2106,14 @@ ${shot.comments.join("\n")}`);
           return {
             input: { kind: inp.kind, raw: inp.raw },
             ...handled2,
-            meta: { ...handled2.meta || {}, platform: meta.platform || inp.site || "webpage", sourceUrl: meta.sourceUrl || inp.url },
+            meta: {
+              title: meta.title ?? null,
+              author: meta.author ?? null,
+              durationSec: meta.durationSec ?? null,
+              ...handled2.meta || {},
+              platform: meta.platform || inp.site || "webpage",
+              sourceUrl: meta.sourceUrl || inp.url
+            },
             route: { chosen: [...chosen].join("+") || "none", tried },
             events: [],
             cost: { estimatedTokens: null, actualTokens: null, note: "" }
@@ -2142,6 +2211,24 @@ ${shot.comments.join("\n")}`);
         e.tried = tried;
         throw classifyError(e);
       }
+      let comments = [];
+      let danmaku = [];
+      if (inp.kind === "bilibili" && meta.__info) {
+        if (options.fetchComments ?? c.fetchComments === true) {
+          try {
+            comments = await biliComments(meta.__info.aid, cookie(), { fetchImpl });
+          } catch (e) {
+            tried.push({ route: "comments", ok: false, note: classifyError(e).message });
+          }
+        }
+        if (options.fetchDanmaku ?? c.fetchDanmaku === true) {
+          try {
+            danmaku = await biliDanmaku(meta.__cid || meta.__info.cid, cookie(), { fetchImpl });
+          } catch (e) {
+            tried.push({ route: "danmaku", ok: false, note: classifyError(e).message });
+          }
+        }
+      }
       const result = {
         input: { kind: inp.kind === "bilibili-short" ? "bilibili" : inp.kind, raw: inp.raw },
         meta: {
@@ -2151,7 +2238,10 @@ ${shot.comments.join("\n")}`);
           platform: meta.platform,
           title: meta.title ?? null,
           author: meta.author ?? null,
-          sourceUrl: meta.sourceUrl ?? null
+          desc: meta.desc ?? null,
+          sourceUrl: meta.sourceUrl ?? null,
+          ...(comments.length ? { comments } : {}),
+          ...(danmaku.length ? { danmaku } : {})
         },
         transcript,
         visual,
@@ -2350,6 +2440,8 @@ ${shot.comments.join("\n")}`);
 export {
   BILI_MATCH_THRESHOLD,
   UA,
+  biliComments,
+  biliDanmaku,
   biliPlayurl,
   biliSubtitle,
   biliView,

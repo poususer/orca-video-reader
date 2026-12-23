@@ -160,15 +160,12 @@ function limitationOf(kind) {
   if (kind === "search_result") return ["\u6B63\u6587\u6765\u81EA\u7F51\u9875\u641C\u7D22\uFF0C\u53EF\u80FD\u4E0E\u539F\u59CB\u53D1\u5E03\u9875\u6709\u504F\u5DEE"];
   return [];
 }
-function keyPointsOf(result, text, visual) {
+function keyPointsOf(result) {
   const provided = result?.meta?.key_points || result?.keyPoints || result?.meta?.keyPoints;
   if (Array.isArray(provided) && provided.length) {
     return provided.slice(0, 6).map((v) => compact(v).slice(0, 200));
   }
-  const src = text || visual;
-  const parts = String(src).split(/(?<=[。！？!?；;\n])/).map((v) => compact(v)).filter((v) => v.length >= 8);
-  if (parts.length) return parts.slice(0, 4).map((v) => v.slice(0, 180));
-  return src ? [src.slice(0, 180)] : [];
+  return [];
 }
 function tagsOf(result, inp, meta, sourceType, contentKind) {
   const raw = String(inp?.raw || inp?.text || "");
@@ -298,7 +295,8 @@ function createTextLib(options) {
     writeFileSync(files.catalog, catalogMarkdown(items), "utf8");
     writeJson(files.identities, loadIdentities());
   }
-  function renderMarkdown(meta, body) {
+  function renderMarkdown(meta) {
+    const bodyHeading = meta.content_kind === "subtitle" || meta.content_kind === "asr" ? "## 字幕" : "## 正文";
     const lines = [
       "---",
       `id: ${yamlScalar(meta.id)}`,
@@ -325,33 +323,37 @@ function createTextLib(options) {
       `tags: ${yamlArray(meta.tags || [])}`,
       `entities: ${yamlArray(meta.entities || [])}`,
       `summary: ${yamlScalar(meta.summary)}`,
-      "key_points:",
-      ...(meta.key_points || []).map((v) => `  - ${yamlScalar(v)}`),
-      "limitations:",
-      ...(meta.limitations || []).map((v) => `  - ${yamlScalar(v)}`),
+      ...(meta.key_points?.length ? ["key_points:", ...meta.key_points.map((v) => `  - ${yamlScalar(v)}`)] : ["key_points: []"]),
+      ...(meta.limitations?.length ? ["limitations:", ...meta.limitations.map((v) => `  - ${yamlScalar(v)}`)] : ["limitations: []"]),
       `duplicate_of: ${yamlScalar(meta.duplicate_of || "")}`,
       `related_ids: ${yamlArray(meta.related_ids || [])}`,
       "---",
       "",
       `# ${meta.title || "\u672A\u547D\u540D\u5185\u5BB9"}`,
-      "",
-      "## \u6B63\u6587 / \u5B57\u5E55",
-      meta.text || "\uFF08\u672A\u62FF\u5230\u6B63\u6587\u6216\u5B57\u5E55\uFF09",
-      "",
-      "## \u753B\u9762\u63CF\u8FF0",
-      meta.visual || "\uFF08\u65E0\u753B\u9762\u63CF\u8FF0\uFF09",
-      "",
-      "## \u6765\u6E90\u4E0E\u5C40\u9650",
-      `- \u6765\u6E90\u7C7B\u578B\uFF1A${meta.source_type || "-"}`,
-      `- \u8DEF\u7EBF\uFF1A${meta.route || "-"}`,
-      `- \u53EF\u4FE1\u5EA6\uFF1A${meta.confidence || "-"}`,
-      `- \u5185\u5BB9\u5F62\u6001\uFF1A${meta.content_kind || "-"}`,
-      ...(meta.limitations || []).map((v) => `- \u5C40\u9650\uFF1A${v}`),
-      "",
-      "## \u539F\u6587\u94FE\u63A5",
-      meta.source_url || meta.canonical_url || "\uFF08\u65E0\uFF09",
       ""
     ];
+    const desc = String(meta.desc || "").trim();
+    if (desc && compact(desc) !== compact(meta.title) && !String(meta.text || "").includes(desc.slice(0, 40))) {
+      lines.push("## 视频简介", desc, "");
+    }
+    lines.push(bodyHeading, meta.text || "\uFF08\u672A\u62FF\u5230\u6B63\u6587\u6216\u5B57\u5E55\uFF09", "");
+    if (Array.isArray(meta.comments) && meta.comments.length) {
+      lines.push(
+        "## 高赞评论",
+        ...meta.comments.map((c) => `- [赞${Number(c.like) || 0}] ${c.uname ? `${c.uname}：` : ""}${c.message}`),
+        ""
+      );
+    }
+    if (Array.isArray(meta.danmaku) && meta.danmaku.length) {
+      lines.push(
+        "## 热门弹幕",
+        ...meta.danmaku.map((d) => `- [${d.stamp || "00:00"}] ${d.text}`),
+        ""
+      );
+    }
+    if (meta.visual && meta.visual.trim() && meta.visual.trim() !== "（无画面描述）") {
+      lines.push("## 画面描述", meta.visual.trim(), "");
+    }
     return lines.join("\n");
   }
   function extractBetterTitle(rawTitle, text) {
@@ -439,8 +441,12 @@ function createTextLib(options) {
     const sourceUrl = String(m.canonical_url || m.sourceUrl || inp?.url || "");
     const title = extractBetterTitle(rawTitle, rawText);
     const author = extractBetterAuthor(m.author, rawText);
+    const desc = String(m.desc || "").trim();
+    const comments = Array.isArray(m.comments) ? m.comments : [];
+    const danmaku = Array.isArray(m.danmaku) ? m.danmaku : [];
     const text = stripDouyinWebNoise(rawText, sourceType);
-    const summary = compact(m.summary || r.summary || text.slice(0, 180) || visual.slice(0, 180)) || "\uFF08\u65E0\u6B63\u6587\u6458\u8981\uFF09";
+    const summarySource = compact(m.summary || r.summary || desc || text.replace(/\[\d{2}:\d{2}(?::\d{2})?\]\s*/g, "").slice(0, 180) || visual.slice(0, 180));
+    const summary = summarySource.slice(0, 180) || "\uFF08\u65E0\u6B63\u6587\u6458\u8981\uFF09";
     return {
       title,
       source_type: sourceType,
@@ -448,6 +454,9 @@ function createTextLib(options) {
       canonical_url: String(m.canonical_url || normalizeUrl(sourceUrl)),
       platform: String(m.platform || inp?.site || sourceType),
       author,
+      desc,
+      comments,
+      danmaku,
       created_at: String(m.created_at || m.publishedAt || (/* @__PURE__ */ new Date()).toISOString()),
       ingested_at: (/* @__PURE__ */ new Date()).toISOString(),
       last_accessed_at: (/* @__PURE__ */ new Date()).toISOString(),
@@ -458,9 +467,9 @@ function createTextLib(options) {
       word_count: text.length + visual.length,
       sensitivity: String(m.sensitivity || readConfig().textlibSensitivity || "normal"),
       tags: tagsOf(r, inp, m, sourceType, contentKind),
-      entities: [...new Set([m.author, ...Array.isArray(m.entities) ? m.entities : []].filter(Boolean).map((v) => compact(v)))],
+      entities: [...new Set([author, ...Array.isArray(m.entities) ? m.entities : []].filter(Boolean).map((v) => compact(v)))],
       summary,
-      key_points: keyPointsOf(r, text, visual),
+      key_points: keyPointsOf(r),
       limitations: Array.isArray(m.limitations) && m.limitations.length ? m.limitations.map((v) => compact(v)) : limitationOf(contentKind),
       text,
       visual

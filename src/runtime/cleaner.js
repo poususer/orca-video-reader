@@ -91,20 +91,69 @@ function parseTimestampSec(ts) {
 }
 
 /**
- * 零成本确定性清洗：
- * 1) 剥离旧存档里用前 4 行口水充数的伪「一句话 / 关键结论」段落；
- * 2) 将 B 站碎成一字一行的 [mm:ss] 字幕合并为每 ~30 秒一段的可读自然段；
- * 3) 剥离抖音网页抓取混入的侧边栏推荐视频与 UI 按钮噪音。
+ * 仅对历史 DSH 浏览器抓下来的抖音网页原始文本（含导航栏/侧边栏/重复评论特征）做兜底去噪。
+ * 新版结构化存档在源头已干净，不会触发此分支。
+ */
+function stripLegacyDouyinWebNoise(lines) {
+  const noiseExact = new Set([
+    "开启读屏标签", "页面文字：开启读屏标签", "读屏标签已关闭",
+    "精选", "推荐", "AI抖音", "关注", "朋友", "我的", "直播", "放映厅", "短剧", "小游戏",
+    "搜索", "更多", "壁纸", "通知", "消息", "投稿", "登录", "00:00 / 00:00", "下一章",
+    "因浏览器限制，当前为静音", "打开声音", "倍速", "智能", "清屏", "连播",
+    "个人观点，仅供参考", "作者声明：个人观点，仅供参考", "内容由AI生成",
+    "展开", "举报", "分享", "回复", "点击加载更多", "请先登录后发表评论", "大家都在搜：", "...",
+  ]);
+  const out = [];
+  let inSidebarRecommend = false;
+  let seenHotComments = false;
+  let skipDuplicateComments = false;
+  for (const line of lines) {
+    const t = line.trim();
+    if (t === "热评：") {
+      seenHotComments = true;
+      out.push("### 精选热评");
+      continue;
+    }
+    if (t === "推荐视频") {
+      inSidebarRecommend = true;
+      continue;
+    }
+    if (t === "全部评论") {
+      inSidebarRecommend = false;
+      if (seenHotComments) skipDuplicateComments = true;
+      continue;
+    }
+    if (t.startsWith("## ")) {
+      inSidebarRecommend = false;
+      skipDuplicateComments = false;
+    }
+    if (inSidebarRecommend || skipDuplicateComments) continue;
+    if (noiseExact.has(t)) continue;
+    if (/^展开\d+条回复$/.test(t)) continue;
+    if (/^\d+$/.test(t)) continue;
+    if (t === "章节要点") {
+      out.push("### 章节要点");
+      continue;
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+/**
+ * 零成本确定性清洗（按第一性原理，只做真正减少无意义输入 Token 的操作）：
+ * 1) 剥离 YAML frontmatter 与顶部 `# 标题`（元数据已由调用侧/头部展示）；
+ * 2) 剥离壳标题（`## 字幕` / `## 正文` / 旧版 `## 正文 / 字幕`）与历史旧模板冗余段（`一句话`/`关键结论`/`原文链接`/`来源与局限`/空`画面描述`），保留 `视频简介`/`高赞评论`/`热门弹幕`/`画面描述` 等语义分区；
+ * 3) 将碎成一句一行的 `[mm:ss]` 字幕按 ~35s / ~220 字合并为自然段，仅段首保留起始时间戳（省去 ~25%-35% 无意义时间戳与换行 Token）；
+ * 4) 仅在检测到历史抖音网页抓取特征时触发兜底去噪。
  */
 export function cleanTranscriptMarkdown(rawMarkdown, sourceType = "") {
   let body = String(rawMarkdown || "");
-  // Strip YAML frontmatter if present
   body = body.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n*/, "");
-  // Strip top-level "# Title" line (title is already rendered in the detail header)
   body = body.replace(/^#\s+[^\r\n]+\r?\n+/, "");
 
-  // Split by "## " sections and drop redundant template boilerplate sections
   const dropSections = new Set(["一句话", "关键结论", "原文链接", "来源与局限"]);
+  const unwrapSections = new Set(["字幕", "正文", "正文 / 字幕"]);
   const rawSections = body.split(/(?=^##\s+)/m);
   const keptSections = [];
   for (const sec of rawSections) {
@@ -119,104 +168,24 @@ export function cleanTranscriptMarkdown(rawMarkdown, sourceType = "") {
     const content = hm[2].trim();
     if (dropSections.has(heading)) continue;
     if (heading === "画面描述" && (!content || content === "（无画面描述）")) continue;
-    if (heading === "正文 / 字幕") {
-      // Drop the redundant "## 正文 / 字幕" label itself so the reader sees clean body directly
+    if (unwrapSections.has(heading)) {
       if (content) keptSections.push(content);
-    } else {
+    } else if (content) {
       keptSections.push(`## ${heading}\n\n${content}`);
     }
   }
 
-  const lines = keptSections.join("\n\n").split(/\r?\n/);
+  let lines = keptSections.join("\n\n").split(/\r?\n/);
 
-  // Detect Douyin webpage noise and strip sidebar recommendations + UI labels + duplicate comments
-  const isDouyinWeb =
-    sourceType === "douyin" ||
-    lines.some((l) => l.trim() === "开启读屏标签" || l.trim() === "页面文字：开启读屏标签");
-
-  if (isDouyinWeb) {
-    const noiseExact = new Set([
-      "开启读屏标签",
-      "页面文字：开启读屏标签",
-      "读屏标签已关闭",
-      "精选",
-      "推荐",
-      "AI抖音",
-      "关注",
-      "朋友",
-      "我的",
-      "直播",
-      "放映厅",
-      "短剧",
-      "小游戏",
-      "搜索",
-      "更多",
-      "壁纸",
-      "通知",
-      "消息",
-      "投稿",
-      "登录",
-      "00:00 / 00:00",
-      "下一章",
-      "因浏览器限制，当前为静音",
-      "打开声音",
-      "倍速",
-      "智能",
-      "清屏",
-      "连播",
-      "个人观点，仅供参考",
-      "作者声明：个人观点，仅供参考",
-      "内容由AI生成",
-      "展开",
-      "举报",
-      "分享",
-      "回复",
-      "点击加载更多",
-      "请先登录后发表评论",
-      "大家都在搜：",
-      "...",
-    ]);
-    const cleanedLines = [];
-    let inSidebarRecommend = false;
-    let seenHotComments = false;
-    let skipDuplicateComments = false;
-    for (const line of lines) {
-      const t = line.trim();
-      if (t === "热评：") {
-        seenHotComments = true;
-        cleanedLines.push("### 精选热评");
-        continue;
-      }
-      if (t === "推荐视频") {
-        inSidebarRecommend = true;
-        continue;
-      }
-      if (t === "全部评论") {
-        inSidebarRecommend = false;
-        // Douyin webpage repeats the exact same top comments under "全部评论"
-        if (seenHotComments) {
-          skipDuplicateComments = true;
-        }
-        continue;
-      }
-      if (t.startsWith("## ")) {
-        inSidebarRecommend = false;
-        skipDuplicateComments = false;
-      }
-      if (inSidebarRecommend || skipDuplicateComments) continue;
-      if (noiseExact.has(t)) continue;
-      if (/^展开\d+条回复$/.test(t)) continue;
-      if (/^\d+$/.test(t)) continue;
-      if (t === "章节要点") {
-        cleanedLines.push("### 章节要点");
-        continue;
-      }
-      cleanedLines.push(line);
-    }
-    return cleanedLines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  const hasLegacyDouyinNoise = lines.some((l) => {
+    const t = l.trim();
+    return t === "开启读屏标签" || t === "页面文字：开启读屏标签" || t === "推荐视频" || (sourceType === "douyin" && (t === "热评：" || t === "全部评论"));
+  });
+  if (hasLegacyDouyinNoise) {
+    lines = stripLegacyDouyinWebNoise(lines);
   }
 
-  // Merge fragmented timestamped subtitle lines ("[00:02] 大家好") into readable ~30s paragraphs
+  // Merge fragmented timestamped subtitle lines ("[00:02] 大家好") into readable ~35s / ~220-char paragraphs
   const out = [];
   let paraStartTs = null;
   let paraStartSec = null;
@@ -237,7 +206,7 @@ export function cleanTranscriptMarkdown(rawMarkdown, sourceType = "") {
     const m = line.match(/^\[(\d{2}:\d{2}(?::\d{2})?)\]\s*(.+)$/);
     if (!m) {
       flushPara();
-      out.push(line);
+      out.push(line.replace(/[ \t]+$/, ""));
       continue;
     }
     const ts = m[1];

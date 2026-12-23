@@ -610,14 +610,14 @@ export default function Panel() {
                     onChange={(v) => switchPreviewView(v as PreviewView)}
                   >
                     <Tab value="cleaned" label="清洗后正文">
-                      <Box paddingY="sm" maxHeight={600} scroll="y">
+                      <Box paddingY="sm">
                         <Markdown content={preview.cleanedContent} />
                       </Box>
                     </Tab>
                     <Tab value="digest" label={preview.hasDigest ? '提纯要点 ✓' : '提纯要点'}>
                       <Box paddingY="sm">
                         {preview.hasDigest && preview.digestContent ? (
-                          <Box padding="md" radius="md" border="accent" background="accent" maxHeight={600} scroll="y">
+                          <Box padding="md" radius="md" border="accent" background="accent">
                             <Markdown content={preview.digestContent} />
                           </Box>
                         ) : (
@@ -631,10 +631,16 @@ export default function Panel() {
                     </Tab>
                     <Tab value="raw" label="原始存档">
                       <Box paddingY="sm">
-                        <CodeView code={preview.rawContent} language="markdown" maxHeight="lg" wrap />
+                        <CodeView code={preview.rawContent} language="markdown" wrap />
                       </Box>
                     </Tab>
                   </Tabs>
+
+                  <Row justify="start">
+                    <Button variant="ghost" size="sm" onPress={closePreview}>
+                      ← 返回列表
+                    </Button>
+                  </Row>
                 </Stack>
               ) : (
                 <Stack gap="md">

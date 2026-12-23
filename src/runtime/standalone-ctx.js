@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
+const execFileAsync = promisify(execFile);
 import { fileURLToPath } from "node:url";
 import { createCache } from "../core/cache.js";
 import { createEngine, normalizeInput } from "../core/engine.js";
@@ -115,6 +117,12 @@ export function createStandaloneRuntime(overrides = {}) {
     get douyinMatchBilibili() {
       return loadUserSettings(dataRoot).douyinMatchBilibili !== false;
     },
+    get fetchComments() {
+      return loadUserSettings(dataRoot).fetchComments === true;
+    },
+    get fetchDanmaku() {
+      return loadUserSettings(dataRoot).fetchDanmaku === true;
+    },
     parallelSearch: false,
     archiveEnabled: true,
     textlibEnabled: true,
@@ -140,9 +148,22 @@ export function createStandaloneRuntime(overrides = {}) {
     process.stderr.write(`[video-understand-mcp:${level}] ${msg}\n`);
   };
 
+  const ffmpegService = ffmpegBin
+    ? {
+        bin: ffmpegBin,
+        path: () => ffmpegBin,
+        run: (args, opts = {}) =>
+          execFileAsync(ffmpegBin, args, {
+            encoding: "buffer",
+            maxBuffer: 64 * 1024 * 1024,
+            timeout: opts.timeoutMs || 120_000,
+            windowsHide: true,
+          }),
+      }
+    : null;
   const services = new Map();
-  if (ffmpegBin) {
-    services.set("ffmpeg", { bin: ffmpegBin });
+  if (ffmpegService) {
+    services.set("ffmpeg", ffmpegService);
   }
 
   const ctx = {
@@ -159,7 +180,7 @@ export function createStandaloneRuntime(overrides = {}) {
       error: logStderr("error"),
     },
     root: { config: {} },
-    ffmpeg: ffmpegBin ? { bin: ffmpegBin } : null,
+    ffmpeg: ffmpegService,
     get: (name) => services.get(name) || null,
     services,
   };
