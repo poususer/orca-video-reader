@@ -63,12 +63,12 @@ async function main() {
       .filter((a, i) => !["--start", "--end"].includes(a) && i !== startIdx + 1 && i !== endIdx + 1)
       .join(" ")
       .trim();
-    const item = runtime.textlib.get(ref);
-    if (!item || !item.path || !fs.existsSync(item.path)) {
+    const found = runtime.textlib.show(ref);
+    if (!found || !found.path || !fs.existsSync(found.path)) {
       console.error(`Not found: ${ref}`);
       process.exit(1);
     }
-    const lines = fs.readFileSync(item.path, "utf8").split(/\r?\n/);
+    const lines = String(found.text || "").split(/\r?\n/);
     const slice = lines
       .slice(start - 1, Math.min(lines.length, end))
       .map((l, i) => `${start + i}: ${l}`)

@@ -163,14 +163,14 @@ export function createStandaloneRuntime(overrides = {}) {
         const hits = engine.textlib.find(q, { limit: 3 });
         if (hits && hits.length > 0) {
           const hit = hits[0];
-          const item = engine.textlib.get(hit.id);
-          if (item) {
+          const found = engine.textlib.show(hit.id);
+          if (found) {
             return {
-              id: item.id,
-              title: item.title,
-              path: item.path,
-              relative: item.relative,
-              wordCount: item.wordCount || 0,
+              id: found.entry.id,
+              title: found.entry.title,
+              path: found.path,
+              relative: found.entry.path,
+              wordCount: found.entry.word_count || 0,
             };
           }
         }

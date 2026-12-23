@@ -360,6 +360,22 @@ function createTextLib(options) {
     ];
     return lines.join("\n");
   }
+  function extractBetterTitle(rawTitle, text) {
+    const cleaned = compact(rawTitle);
+    if (cleaned && !/^https?:\/\//i.test(cleaned)) return cleaned.slice(0, 140);
+    const body = String(text || "");
+    // Douyin webpage text pattern: "内容由AI生成\n展开\n<real title>"
+    const m1 = body.match(/内容由AI生成[\r\n]+(?:展开[\r\n]+)?([^\r\n]{4,160})/);
+    if (m1 && m1[1] && !/^https?:\/\//i.test(m1[1].trim())) {
+      return compact(m1[1].replace(/#\S+/g, "")).slice(0, 100);
+    }
+    // Douyin chapter summary fallback: "章节要点\n<first sentence>"
+    const m2 = body.match(/章节要点[\r\n]+([^\r\n]{6,140})/);
+    if (m2 && m2[1]) {
+      return compact(m2[1]).slice(0, 100);
+    }
+    return cleaned.slice(0, 140) || "\u672A\u547D\u540D\u5185\u5BB9";
+  }
   function derive(result, inp, identityHash) {
     const r = result || {};
     const m = r.meta || {};
@@ -371,7 +387,7 @@ function createTextLib(options) {
     const sourceUrl = String(m.canonical_url || m.sourceUrl || inp?.url || "");
     const summary = compact(m.summary || r.summary || text.slice(0, 180) || visual.slice(0, 180)) || "\uFF08\u65E0\u6B63\u6587\u6458\u8981\uFF09";
     return {
-      title: compact(rawTitle).slice(0, 140) || "\u672A\u547D\u540D\u5185\u5BB9",
+      title: extractBetterTitle(rawTitle, text),
       source_type: sourceType,
       source_url: sourceUrl,
       canonical_url: String(m.canonical_url || normalizeUrl(sourceUrl)),

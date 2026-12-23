@@ -94,11 +94,11 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.panels.handle('library.show', async ({ ref, startLine, endLine }) => {
     const rt = getRuntime()
-    const item = rt.textlib.get(String(ref || '').trim())
-    if (!item || !item.path || !fs.existsSync(item.path)) {
+    const found = rt.textlib.show(String(ref || '').trim())
+    if (!found || !found.path || !fs.existsSync(found.path)) {
       return { ok: false, message: '未找到对应存档文件' }
     }
-    const rawText = fs.readFileSync(item.path, 'utf8')
+    const rawText = String(found.body || found.text || '')
     const lines = rawText.split(/\r?\n/)
     const hasRange = Number(startLine) > 0 || Number(endLine) > 0
     let content = rawText
@@ -109,9 +109,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     return {
       ok: true,
-      title: String(item.title || item.id),
-      path: String(item.path),
-      sourceUrl: String(item.sourceUrl || item.source_url || ''),
+      title: String(found.entry?.title || found.entry?.id || ref),
+      path: String(found.path),
+      sourceUrl: String(found.entry?.source_url || ''),
       totalLines: lines.length,
       content
     }

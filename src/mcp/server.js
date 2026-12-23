@@ -155,11 +155,11 @@ async function handleToolCall(name, args = {}) {
     if (name === "textlib_show") {
       const ref = String(args.ref || "").trim();
       if (!ref) return textResult("缺少 ref 参数", true);
-      const item = runtime.textlib.get(ref);
-      if (!item || !item.path || !fs.existsSync(item.path)) {
+      const found = runtime.textlib.show(ref);
+      if (!found || !found.path || !fs.existsSync(found.path)) {
         return textResult(`未找到存档：${ref}`, true);
       }
-      const lines = fs.readFileSync(item.path, "utf8").split(/\r?\n/);
+      const lines = String(found.text || "").split(/\r?\n/);
       const start = Math.max(1, Number(args.startLine) || 1);
       const end = Math.min(lines.length, Number(args.endLine) || start + 119);
       const slice = lines
@@ -167,7 +167,7 @@ async function handleToolCall(name, args = {}) {
         .map((l, idx) => `${start + idx}: ${l}`)
         .join("\n");
       return textResult(
-        `# ${item.title} (${item.id})\nPath: ${item.path}\nLines: ${start}-${end} / ${lines.length}\n\n${slice}`
+        `# ${found.entry.title} (${found.entry.id})\nPath: ${found.path}\nLines: ${start}-${end} / ${lines.length}\n\n${slice}`
       );
     }
     if (name === "textlib_remove") {
