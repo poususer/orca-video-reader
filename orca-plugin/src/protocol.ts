@@ -18,6 +18,7 @@ export interface ReadSettings {
   fetchComments: boolean
   fetchDanmaku: boolean
   asrMode: 'auto' | 'cloud' | 'local'
+  asrProvider?: 'openai' | 'dashscope' | 'deepgram' | 'volcengine'
   asrApiBase: string
   asrModel: string
   hasAsrApiKey: boolean

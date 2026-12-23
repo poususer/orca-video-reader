@@ -86,6 +86,7 @@ test("settings persistence, digest reuse, and read strategy follow custom thresh
       fetchComments: false,
       fetchDanmaku: false,
       asrMode: "auto",
+      asrProvider: "openai",
       asrApiBase: "https://api.siliconflow.cn/v1",
       asrApiKey: "",
       asrModel: "FunAudioLLM/SenseVoiceSmall",

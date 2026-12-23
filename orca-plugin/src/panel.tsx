@@ -83,11 +83,14 @@ const douyinMatchAtom = atom(true)
 const fetchCommentsAtom = atom(false)
 const fetchDanmakuAtom = atom(false)
 const ASR_PRESETS = [
-  { id: 'siliconflow', label: '硅基流动 SiliconFlow（免费 · SenseVoiceSmall）', apiBase: 'https://api.siliconflow.cn/v1', model: 'FunAudioLLM/SenseVoiceSmall' },
-  { id: 'groq', label: 'Groq（高免费额度 · whisper-large-v3-turbo）', apiBase: 'https://api.groq.com/openai/v1', model: 'whisper-large-v3-turbo' },
-  { id: 'openai', label: 'OpenAI 官方（gpt-4o-mini-transcribe）', apiBase: 'https://api.openai.com/v1', model: 'gpt-4o-mini-transcribe' },
-  { id: 'fireworks', label: 'Fireworks AI（whisper-v3-turbo）', apiBase: 'https://audio-turbo.us-virginia-1.direct.fireworks.ai/v1', model: 'whisper-v3-turbo' },
-  { id: 'custom', label: '自定义 OpenAI 兼容接口', apiBase: '', model: '' }
+  { id: 'siliconflow', provider: 'openai', label: '硅基流动 SiliconFlow（免费 · SenseVoiceSmall）', apiBase: 'https://api.siliconflow.cn/v1', model: 'FunAudioLLM/SenseVoiceSmall', keyHint: '粘贴 API Key（如 sk-... / pk-...）' },
+  { id: 'dashscope', provider: 'dashscope', label: '阿里云百炼 DashScope（qwen3-asr-flash · 中文强）', apiBase: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen3-asr-flash', keyHint: '粘贴 DashScope API Key（sk-...）' },
+  { id: 'volcengine', provider: 'volcengine', label: '火山引擎豆包 ASR 极速版（中文口音/术语强）', apiBase: 'https://openspeech.bytedance.com/api/v3/auc/bigmodel/recognize/flash', model: 'volc.bigasr.auc_turbo', keyHint: '格式：AppID:AccessToken' },
+  { id: 'deepgram', provider: 'deepgram', label: 'Deepgram（nova-3 · 注册送 $200 额度）', apiBase: 'https://api.deepgram.com/v1', model: 'nova-3', keyHint: '粘贴 Deepgram API Key' },
+  { id: 'groq', provider: 'openai', label: 'Groq（高免费额度 · whisper-large-v3-turbo）', apiBase: 'https://api.groq.com/openai/v1', model: 'whisper-large-v3-turbo', keyHint: '粘贴 Groq API Key（gsk_...）' },
+  { id: 'openai', provider: 'openai', label: 'OpenAI 官方（gpt-4o-mini-transcribe）', apiBase: 'https://api.openai.com/v1', model: 'gpt-4o-mini-transcribe', keyHint: '粘贴 OpenAI API Key（sk-...）' },
+  { id: 'fireworks', provider: 'openai', label: 'Fireworks AI（whisper-v3-turbo）', apiBase: 'https://audio-turbo.us-virginia-1.direct.fireworks.ai/v1', model: 'whisper-v3-turbo', keyHint: '粘贴 Fireworks API Key' },
+  { id: 'custom', provider: 'openai', label: '自定义 OpenAI 兼容接口', apiBase: '', model: '', keyHint: '粘贴 API Key' }
 ] as const
 
 function detectAsrPreset(apiBase: string): string {
@@ -97,6 +100,7 @@ function detectAsrPreset(apiBase: string): string {
 }
 
 const asrModeAtom = atom<'auto' | 'cloud' | 'local'>('auto')
+const asrProviderAtom = atom<'openai' | 'dashscope' | 'deepgram' | 'volcengine'>('openai')
 const asrApiBaseAtom = atom('https://api.siliconflow.cn/v1')
 const asrModelAtom = atom('FunAudioLLM/SenseVoiceSmall')
 const asrApiKeyInputAtom = atom('')
@@ -145,6 +149,7 @@ async function refreshAll(): Promise<void> {
     set(fetchCommentsAtom, st.settings.fetchComments === true)
     set(fetchDanmakuAtom, st.settings.fetchDanmaku === true)
     set(asrModeAtom, st.settings.asrMode || 'auto')
+    set(asrProviderAtom, st.settings.asrProvider || 'openai')
     set(asrApiBaseAtom, st.settings.asrApiBase || 'https://api.siliconflow.cn/v1')
     set(asrModelAtom, st.settings.asrModel || 'FunAudioLLM/SenseVoiceSmall')
     set(hasAsrApiKeyAtom, Boolean(st.settings.hasAsrApiKey))
@@ -171,6 +176,7 @@ async function saveReadSettings(patchOverride?: {
     fetchComments: comments,
     fetchDanmaku: danmaku,
     asrMode,
+    asrProvider: read(asrProviderAtom),
     asrApiBase: read(asrApiBaseAtom).trim(),
     asrModel: read(asrModelAtom).trim()
   }
@@ -186,6 +192,7 @@ async function saveReadSettings(patchOverride?: {
     set(fetchCommentsAtom, res.settings.fetchComments)
     set(fetchDanmakuAtom, res.settings.fetchDanmaku)
     set(asrModeAtom, res.settings.asrMode)
+    set(asrProviderAtom, res.settings.asrProvider || 'openai')
     set(asrApiBaseAtom, res.settings.asrApiBase)
     set(asrModelAtom, res.settings.asrModel)
     set(hasAsrApiKeyAtom, Boolean(res.settings.hasAsrApiKey))
@@ -796,27 +803,34 @@ export default function Panel() {
                       options={ASR_PRESETS.map((p) => ({ value: p.id, label: p.label }))}
                       onChange={(id) => {
                         const preset = ASR_PRESETS.find((p) => p.id === id)
-                        if (preset && preset.apiBase) {
-                          set(asrApiBaseAtom, preset.apiBase)
-                          set(asrModelAtom, preset.model)
+                        if (preset) {
+                          set(asrProviderAtom, preset.provider)
+                          if (preset.apiBase) {
+                            set(asrApiBaseAtom, preset.apiBase)
+                            set(asrModelAtom, preset.model)
+                          }
                         }
                       }}
                     />
                     <Input
-                      label="云端 ASR 接口地址（OpenAI 兼容）"
+                      label="云端 ASR 接口地址"
                       placeholder="https://api.siliconflow.cn/v1"
                       value={read(asrApiBaseAtom)}
                       onChange={(v) => set(asrApiBaseAtom, v)}
                     />
                     <Input
-                      label="云端 ASR 模型"
+                      label="云端 ASR 模型 / Resource ID"
                       placeholder="FunAudioLLM/SenseVoiceSmall"
                       value={read(asrModelAtom)}
                       onChange={(v) => set(asrModelAtom, v)}
                     />
                     <Input
                       label={read(hasAsrApiKeyAtom) ? '云端 ASR API Key（已配置，留空保持不变）' : '云端 ASR API Key（可选，留空走本机离线）'}
-                      placeholder={read(hasAsrApiKeyAtom) ? '已保存（输入新 Key 可覆盖）' : '粘贴 API Key（如 sk-... / pk-...）'}
+                      placeholder={
+                        read(hasAsrApiKeyAtom)
+                          ? '已保存（输入新 Key 可覆盖）'
+                          : (ASR_PRESETS.find((p) => p.id === detectAsrPreset(read(asrApiBaseAtom)))?.keyHint || '粘贴 API Key')
+                      }
                       value={read(asrApiKeyInputAtom)}
                       onChange={(v) => set(asrApiKeyInputAtom, v)}
                       onSubmit={() => void saveReadSettings()}

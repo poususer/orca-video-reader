@@ -1,0 +1,111 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { inferAsrProvider, recognizeViaCloud } from "../src/runtime/asr.js";
+
+const FAKE_WAV = Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(60, 1)]);
+
+test("inferAsrProvider detects provider from explicit field or API base URL", () => {
+  assert.equal(inferAsrProvider({ asrApiBase: "https://api.siliconflow.cn/v1" }), "openai");
+  assert.equal(inferAsrProvider({ asrApiBase: "https://dashscope.aliyuncs.com/compatible-mode/v1" }), "dashscope");
+  assert.equal(inferAsrProvider({ asrApiBase: "https://api.deepgram.com/v1" }), "deepgram");
+  assert.equal(inferAsrProvider({ asrApiBase: "https://openspeech.bytedance.com/api/v3/auc/bigmodel/recognize/flash" }), "volcengine");
+  assert.equal(inferAsrProvider({ asrProvider: "deepgram", asrApiBase: "https://custom.proxy/v1" }), "deepgram");
+});
+
+test("recognizeViaCloud handles OpenAI-compatible (SiliconFlow/Groq/OpenAI) multipart endpoint", async () => {
+  let seen = null;
+  const mockFetch = async (url, init) => {
+    seen = { url, method: init.method, auth: init.headers.Authorization, isForm: init.body instanceof FormData };
+    return new Response(JSON.stringify({ text: "OpenAI兼容转写结果" }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  const out = await recognizeViaCloud(
+    FAKE_WAV,
+    { asrProvider: "openai", asrApiBase: "https://api.groq.com/openai/v1", asrModel: "whisper-large-v3-turbo", asrApiKey: "gsk_test" },
+    mockFetch
+  );
+  assert.equal(out.text, "OpenAI兼容转写结果");
+  assert.equal(out.engine, "cloud:openai:whisper-large-v3-turbo");
+  assert.equal(seen.url, "https://api.groq.com/openai/v1/audio/transcriptions");
+  assert.equal(seen.auth, "Bearer gsk_test");
+  assert.equal(seen.isForm, true);
+});
+
+test("recognizeViaCloud handles Aliyun DashScope Qwen3-ASR-Flash sync endpoint", async () => {
+  let seen = null;
+  const mockFetch = async (url, init) => {
+    seen = { url, auth: init.headers.Authorization, body: JSON.parse(init.body) };
+    return new Response(JSON.stringify({ choices: [{ message: { content: "百炼同步转写结果" } }] }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  const out = await recognizeViaCloud(
+    FAKE_WAV,
+    { asrApiBase: "https://dashscope.aliyuncs.com/compatible-mode/v1", asrModel: "qwen3-asr-flash", asrApiKey: "sk-bailian" },
+    mockFetch
+  );
+  assert.equal(out.text, "百炼同步转写结果");
+  assert.equal(out.engine, "cloud:dashscope:qwen3-asr-flash");
+  assert.equal(seen.url, "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions");
+  assert.equal(seen.body.messages[0].content[0].type, "input_audio");
+  assert.ok(seen.body.messages[0].content[0].input_audio.data.startsWith("data:audio/wav;base64,"));
+});
+
+test("recognizeViaCloud handles Deepgram Nova-3 binary WAV endpoint", async () => {
+  let seen = null;
+  const mockFetch = async (url, init) => {
+    seen = { url, auth: init.headers.Authorization, ct: init.headers["Content-Type"], len: init.body.length };
+    return new Response(
+      JSON.stringify({ results: { channels: [{ alternatives: [{ transcript: "Deepgram transcript" }] }] } }),
+      { status: 200, headers: { "content-type": "application/json" } }
+    );
+  };
+  const out = await recognizeViaCloud(
+    FAKE_WAV,
+    { asrApiBase: "https://api.deepgram.com/v1", asrModel: "nova-3", asrApiKey: "dg-key" },
+    mockFetch
+  );
+  assert.equal(out.text, "Deepgram transcript");
+  assert.equal(seen.auth, "Token dg-key");
+  assert.equal(seen.ct, "audio/wav");
+  assert.ok(seen.url.includes("/listen?model=nova-3"));
+  assert.equal(seen.len, FAKE_WAV.length);
+});
+
+test("recognizeViaCloud handles Volcengine Doubao Flash ASR headers and rejects malformed key", async () => {
+  await assert.rejects(
+    () =>
+      recognizeViaCloud(
+        FAKE_WAV,
+        { asrProvider: "volcengine", asrApiKey: "missing-colon" },
+        async () => new Response("{}")
+      ),
+    /AppID:AccessToken/
+  );
+
+  let seen = null;
+  const mockFetch = async (url, init) => {
+    seen = { url, headers: init.headers, body: JSON.parse(init.body) };
+    return new Response(JSON.stringify({ result: { text: "火山豆包转写结果" } }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  const out = await recognizeViaCloud(
+    FAKE_WAV,
+    {
+      asrApiBase: "https://openspeech.bytedance.com/api/v3/auc/bigmodel/recognize/flash",
+      asrModel: "volc.bigasr.auc_turbo",
+      asrApiKey: "app123:tok456",
+    },
+    mockFetch
+  );
+  assert.equal(out.text, "火山豆包转写结果");
+  assert.equal(seen.headers["X-Api-App-Key"], "app123");
+  assert.equal(seen.headers["X-Api-Access-Key"], "tok456");
+  assert.equal(seen.headers["X-Api-Resource-Id"], "volc.bigasr.auc_turbo");
+  assert.ok(seen.body.audio.data.length > 10);
+});

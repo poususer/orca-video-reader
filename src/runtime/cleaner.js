@@ -8,6 +8,7 @@ export const DEFAULT_SETTINGS = {
   fetchComments: false,
   fetchDanmaku: false,
   asrMode: "auto", // "auto" | "cloud" | "local"
+  asrProvider: "openai", // "openai" | "dashscope" | "deepgram" | "volcengine"
   asrApiBase: "https://api.siliconflow.cn/v1",
   asrApiKey: "",
   asrModel: "FunAudioLLM/SenseVoiceSmall",
@@ -29,10 +30,13 @@ export function loadUserSettings(dataRoot) {
     const fetchComments = typeof raw?.fetchComments === "boolean" ? raw.fetchComments : DEFAULT_SETTINGS.fetchComments;
     const fetchDanmaku = typeof raw?.fetchDanmaku === "boolean" ? raw.fetchDanmaku : DEFAULT_SETTINGS.fetchDanmaku;
     const asrMode = ["auto", "cloud", "local"].includes(raw?.asrMode) ? raw.asrMode : DEFAULT_SETTINGS.asrMode;
+    const asrProvider = ["openai", "dashscope", "deepgram", "volcengine"].includes(raw?.asrProvider)
+      ? raw.asrProvider
+      : DEFAULT_SETTINGS.asrProvider;
     const asrApiBase = typeof raw?.asrApiBase === "string" && raw.asrApiBase.trim() ? raw.asrApiBase.trim() : DEFAULT_SETTINGS.asrApiBase;
     const asrApiKey = typeof raw?.asrApiKey === "string" ? raw.asrApiKey.trim() : "";
     const asrModel = typeof raw?.asrModel === "string" && raw.asrModel.trim() ? raw.asrModel.trim() : DEFAULT_SETTINGS.asrModel;
-    return { readMode, workerThresholdChars, douyinMatchBilibili, fetchComments, fetchDanmaku, asrMode, asrApiBase, asrApiKey, asrModel };
+    return { readMode, workerThresholdChars, douyinMatchBilibili, fetchComments, fetchDanmaku, asrMode, asrProvider, asrApiBase, asrApiKey, asrModel };
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
@@ -62,6 +66,9 @@ export function saveUserSettings(dataRoot, patch = {}) {
   if (patch.asrMode && ["auto", "cloud", "local"].includes(patch.asrMode)) {
     next.asrMode = patch.asrMode;
   }
+  if (patch.asrProvider && ["openai", "dashscope", "deepgram", "volcengine"].includes(patch.asrProvider)) {
+    next.asrProvider = patch.asrProvider;
+  }
   if (typeof patch.asrApiBase === "string" && patch.asrApiBase.trim()) {
     next.asrApiBase = patch.asrApiBase.trim();
   }
@@ -86,6 +93,7 @@ export function toPublicSettings(settings) {
     fetchComments: s.fetchComments,
     fetchDanmaku: s.fetchDanmaku,
     asrMode: s.asrMode || "auto",
+    asrProvider: s.asrProvider || "openai",
     asrApiBase: s.asrApiBase || DEFAULT_SETTINGS.asrApiBase,
     asrModel: s.asrModel || DEFAULT_SETTINGS.asrModel,
     hasAsrApiKey: Boolean(s.asrApiKey || process.env.ASR_API_KEY),

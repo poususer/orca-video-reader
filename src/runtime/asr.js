@@ -11,6 +11,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const LOCAL_ASR_SCRIPT = path.join(__dirname, "local_asr.py");
 const DEFAULT_MODEL_SUBDIR = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17";
 
+export const ASR_PROVIDERS = ["openai", "dashscope", "deepgram", "volcengine"];
+
 export function detectPythonWithSherpa(explicitPython = "") {
   const candidates = [
     explicitPython,
@@ -54,38 +56,184 @@ export function detectSenseVoiceModelDir(dataRoot, explicitDir = "") {
   return "";
 }
 
-async function recognizeViaCloud(wavBuf, cfg) {
+export function inferAsrProvider(cfg = {}) {
+  const explicit = String(cfg.asrProvider || process.env.ASR_PROVIDER || "").trim().toLowerCase();
+  if (ASR_PROVIDERS.includes(explicit)) return explicit;
+  const base = String(cfg.asrApiBase || process.env.ASR_API_BASE || "").toLowerCase();
+  if (base.includes("dashscope.aliyuncs.com")) return "dashscope";
+  if (base.includes("api.deepgram.com")) return "deepgram";
+  if (base.includes("openspeech.bytedance.com")) return "volcengine";
+  return "openai";
+}
+
+/**
+ * 1) OpenAI-compatible multipart /audio/transcriptions
+ *    Supports SiliconFlow, Groq, OpenAI, Fireworks, and custom gateways.
+ */
+async function recognizeViaOpenAiCompat(wavBuf, cfg, fetchImpl = fetch) {
   const apiBase = String(cfg.asrApiBase || process.env.ASR_API_BASE || "https://api.siliconflow.cn/v1").replace(/\/+$/, "");
   const apiKey = String(cfg.asrApiKey || process.env.ASR_API_KEY || "").trim();
   const model = String(cfg.asrModel || process.env.ASR_MODEL || "FunAudioLLM/SenseVoiceSmall").trim();
-  if (!apiKey) {
-    throw new Error("未配置云端 ASR API Key");
-  }
+  if (!apiKey) throw new Error("未配置云端 ASR API Key");
 
   const form = new FormData();
   form.append("file", new Blob([wavBuf], { type: "audio/wav" }), "audio.wav");
   form.append("model", model);
 
-  const res = await fetch(`${apiBase}/audio/transcriptions`, {
+  const res = await fetchImpl(`${apiBase}/audio/transcriptions`, {
     method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-    },
+    headers: { Authorization: `Bearer ${apiKey}` },
     body: form,
     signal: AbortSignal.timeout(120_000),
   });
   if (!res.ok) {
     const errText = await res.text().catch(() => "");
-    const err = new Error(`云端 ASR HTTP ${res.status}: ${errText.slice(0, 160)}`);
+    const err = new Error(`OpenAI兼容 ASR HTTP ${res.status}: ${errText.slice(0, 160)}`);
     err.status = res.status;
     throw err;
   }
   const ct = String(res.headers.get("content-type") || "");
   if (ct.includes("application/json")) {
     const json = await res.json();
-    return { text: String(json?.text || "").trim(), engine: `cloud:${model}` };
+    return { text: String(json?.text || "").trim(), engine: `cloud:openai:${model}` };
   }
-  return { text: String(await res.text()).trim(), engine: `cloud:${model}` };
+  return { text: String(await res.text()).trim(), engine: `cloud:openai:${model}` };
+}
+
+/**
+ * 2) Aliyun Bailian DashScope (Qwen3-ASR-Flash) synchronous audio transcription
+ *    No OSS upload or async polling required.
+ */
+async function recognizeViaDashScope(wavBuf, cfg, fetchImpl = fetch) {
+  const apiBase = String(cfg.asrApiBase || process.env.ASR_API_BASE || "https://dashscope.aliyuncs.com/compatible-mode/v1").replace(/\/+$/, "");
+  const apiKey = String(cfg.asrApiKey || process.env.ASR_API_KEY || "").trim();
+  const model = String(cfg.asrModel || process.env.ASR_MODEL || "qwen3-asr-flash").trim();
+  if (!apiKey) throw new Error("未配置阿里云百炼 DashScope API Key");
+
+  const b64 = wavBuf.toString("base64");
+  const res = await fetchImpl(`${apiBase}/chat/completions`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model,
+      messages: [
+        {
+          role: "user",
+          content: [
+            {
+              type: "input_audio",
+              input_audio: {
+                data: `data:audio/wav;base64,${b64}`,
+                format: "wav",
+              },
+            },
+          ],
+        },
+      ],
+      stream: false,
+      extra_body: { asr_options: { enable_itn: true } },
+    }),
+    signal: AbortSignal.timeout(120_000),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    const err = new Error(`阿里云百炼 ASR HTTP ${res.status}: ${errText.slice(0, 160)}`);
+    err.status = res.status;
+    throw err;
+  }
+  const json = await res.json();
+  const content = json?.choices?.[0]?.message?.content;
+  const text = typeof content === "string"
+    ? content.trim()
+    : Array.isArray(content)
+      ? content.map((p) => p?.text || "").join("").trim()
+      : "";
+  return { text, engine: `cloud:dashscope:${model}` };
+}
+
+/**
+ * 3) Deepgram synchronous pre-recorded audio API (Nova-3 / Nova-2)
+ */
+async function recognizeViaDeepgram(wavBuf, cfg, fetchImpl = fetch) {
+  const apiBase = String(cfg.asrApiBase || process.env.ASR_API_BASE || "https://api.deepgram.com/v1").replace(/\/+$/, "");
+  const apiKey = String(cfg.asrApiKey || process.env.ASR_API_KEY || "").trim();
+  const model = String(cfg.asrModel || process.env.ASR_MODEL || "nova-3").trim();
+  if (!apiKey) throw new Error("未配置 Deepgram API Key");
+
+  const url = `${apiBase}/listen?model=${encodeURIComponent(model)}&language=multi&smart_format=true&punctuate=true`;
+  const res = await fetchImpl(url, {
+    method: "POST",
+    headers: {
+      Authorization: `Token ${apiKey}`,
+      "Content-Type": "audio/wav",
+    },
+    body: wavBuf,
+    signal: AbortSignal.timeout(120_000),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    const err = new Error(`Deepgram ASR HTTP ${res.status}: ${errText.slice(0, 160)}`);
+    err.status = res.status;
+    throw err;
+  }
+  const json = await res.json();
+  const text = String(json?.results?.channels?.[0]?.alternatives?.[0]?.transcript || "").trim();
+  return { text, engine: `cloud:deepgram:${model}` };
+}
+
+/**
+ * 4) Volcengine (Doubao BigModel Flash ASR) synchronous base64 API
+ *    API key format: "AppID:AccessToken"
+ */
+async function recognizeViaVolcengine(wavBuf, cfg, fetchImpl = fetch) {
+  const apiBase = String(cfg.asrApiBase || process.env.ASR_API_BASE || "https://openspeech.bytedance.com/api/v3/auc/bigmodel/recognize/flash").replace(/\/+$/, "");
+  const rawKey = String(cfg.asrApiKey || process.env.ASR_API_KEY || "").trim();
+  const resourceId = String(cfg.asrModel || process.env.ASR_MODEL || "volc.bigasr.auc_turbo").trim();
+  const sep = rawKey.indexOf(":");
+  if (sep <= 0 || sep === rawKey.length - 1) {
+    throw new Error("火山引擎 API Key 格式应为 AppID:AccessToken");
+  }
+  const appId = rawKey.slice(0, sep).trim();
+  const accessToken = rawKey.slice(sep + 1).trim();
+  const reqId = `vr-${Date.now()}-${randomBytes(4).toString("hex")}`;
+
+  const res = await fetchImpl(apiBase, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Api-App-Key": appId,
+      "X-Api-Access-Key": accessToken,
+      "X-Api-Resource-Id": resourceId,
+      "X-Api-Request-Id": reqId,
+      "X-Api-Sequence": "-1",
+    },
+    body: JSON.stringify({
+      user: { uid: appId },
+      audio: { data: wavBuf.toString("base64") },
+      request: { model_name: "bigmodel", enable_itn: true, enable_punc: true },
+    }),
+    signal: AbortSignal.timeout(120_000),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    const err = new Error(`火山引擎 ASR HTTP ${res.status}: ${errText.slice(0, 160)}`);
+    err.status = res.status;
+    throw err;
+  }
+  const json = await res.json();
+  const text = String(json?.result?.text || "").trim();
+  return { text, engine: `cloud:volcengine:${resourceId}` };
+}
+
+export async function recognizeViaCloud(wavBuf, cfg, fetchImpl = fetch) {
+  const provider = inferAsrProvider(cfg);
+  if (provider === "dashscope") return recognizeViaDashScope(wavBuf, cfg, fetchImpl);
+  if (provider === "deepgram") return recognizeViaDeepgram(wavBuf, cfg, fetchImpl);
+  if (provider === "volcengine") return recognizeViaVolcengine(wavBuf, cfg, fetchImpl);
+  return recognizeViaOpenAiCompat(wavBuf, cfg, fetchImpl);
 }
 
 async function recognizeViaLocal(wavBuf, pythonBin, modelDir) {
@@ -111,7 +259,7 @@ async function recognizeViaLocal(wavBuf, pythonBin, modelDir) {
   }
 }
 
-export function createAsrService({ dataRoot, getSettings, pythonPath = "", modelDir = "" }) {
+export function createAsrService({ dataRoot, getSettings, pythonPath = "", modelDir = "", fetchImpl = fetch }) {
   let cachedPython = null;
   let cachedModelDir = null;
 
@@ -127,9 +275,11 @@ export function createAsrService({ dataRoot, getSettings, pythonPath = "", model
     const apiKey = String(st.asrApiKey || process.env.ASR_API_KEY || "").trim();
     const apiBase = String(st.asrApiBase || process.env.ASR_API_BASE || "https://api.siliconflow.cn/v1").trim();
     const model = String(st.asrModel || process.env.ASR_MODEL || "FunAudioLLM/SenseVoiceSmall").trim();
+    const provider = inferAsrProvider(st);
     const mode = st.asrMode || "auto";
     return {
       mode,
+      provider,
       cloudReady: Boolean(apiKey),
       cloudApiBase: apiBase,
       cloudModel: model,
@@ -155,15 +305,14 @@ export function createAsrService({ dataRoot, getSettings, pythonPath = "", model
     const local = resolveLocal();
 
     if (mode === "cloud") {
-      return recognizeViaCloud(wavBuf, st);
+      return recognizeViaCloud(wavBuf, st, fetchImpl);
     }
     if (mode === "local") {
       return recognizeViaLocal(wavBuf, local.pythonBin, local.modelDir);
     }
-    // auto: prefer cloud if API key configured, else fallback to local SenseVoice
     if (apiKey) {
       try {
-        return await recognizeViaCloud(wavBuf, st);
+        return await recognizeViaCloud(wavBuf, st, fetchImpl);
       } catch (cloudErr) {
         if (local.ready) {
           return recognizeViaLocal(wavBuf, local.pythonBin, local.modelDir);
