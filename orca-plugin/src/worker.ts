@@ -172,7 +172,10 @@ export default function activate(orca: OrcaWorkerApi): void {
     const activeContent =
       activeView === 'digest' ? digestContent : activeView === 'raw' ? rawContent : cleanedContent
     const lines = activeContent.split(/\r?\n/)
-    const hint = scanInjection(cleanedContent, { strippedHidden: cleanedSan.strippedHidden })
+    const hint =
+      activeView === 'cleaned'
+        ? scanInjection(cleanedContent, { strippedHidden: cleanedSan.strippedHidden })
+        : scanInjection(activeContent)
     return {
       ok: true,
       id: String(found.entry?.id || ref),

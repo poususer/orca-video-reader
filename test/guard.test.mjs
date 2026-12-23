@@ -124,8 +124,20 @@ test("saveDigest preserves code blocks and URLs while tagging untrusted frontmat
   }
 });
 
+test("sanitizeUntrusted handles U+0130 expansion and multiline Markdown images accurately", () => {
+  const dotted = "\u0130".repeat(50) + "<script>alert(1)</script>TAIL";
+  const res1 = sanitizeUntrusted(dotted);
+  assert.equal(res1.strippedHidden, true);
+  assert.equal(res1.text, "\u0130".repeat(50) + "TAIL");
+
+  const multiImg = "before ![alt\ntext](https://evil.example/pixel.png) after";
+  const res2 = sanitizeUntrusted(multiImg);
+  assert.equal(res2.text, "before [图片已移除: alt text] after");
+});
+
 test("sanitizeUntrusted runs in linear time on 250KB adversarial inputs (ReDoS-safe)", () => {
   const payloads = [
+    "![".repeat(125_000),
     "![a](".repeat(50_000),
     "<!-- ".repeat(40_000),
     "<script x>".repeat(25_000),

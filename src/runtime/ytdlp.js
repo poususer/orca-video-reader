@@ -21,7 +21,7 @@ export function detectYtDlp(explicitPath = "") {
 
   try {
     const cmd = process.platform === "win32" ? "where" : "which";
-    const out = execFileSync(cmd, ["yt-dlp"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    const out = execFileSync(cmd, ["yt-dlp"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5000 });
     const first = out.split(/\r?\n/).map((s) => s.trim()).find(Boolean);
     if (first && fs.existsSync(first)) return first;
   } catch {
@@ -212,7 +212,7 @@ export async function fetchViaYtDlp(rawSource, opts = {}) {
     const subPick = !opts.forceAsr ? pickSubtitleLang(info) : null;
 
     // Step 2: Try platform subtitles first (0 video download, 0 ASR cost)
-    if (subPick && /^[A-Za-z0-9._-]{1,24}$/.test(subPick.lang)) {
+    if (subPick && /^[A-Za-z0-9][A-Za-z0-9._-]{0,23}$/.test(subPick.lang)) {
       const subArgs = [
         "--no-playlist",
         "--skip-download",

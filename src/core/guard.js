@@ -43,12 +43,22 @@ function stripHtmlCommentsLinear(input) {
   return { text: out, stripped };
 }
 
-/** Linear O(n) stripper for <script>, <style>, <iframe> blocks (ReDoS-safe) */
+/** ASCII-only lowercasing: preserves exact UTF-16 code-unit length (immune to U+0130 expansion). */
+function asciiLower(str) {
+  let out = "";
+  for (let i = 0; i < str.length; i++) {
+    const c = str.charCodeAt(i);
+    out += c >= 65 && c <= 90 ? String.fromCharCode(c + 32) : str[i];
+  }
+  return out;
+}
+
+/** Linear O(n) stripper for <script>, <style>, <iframe> blocks (ReDoS-safe, UTF-16 index-safe) */
 function stripActiveHtmlTagsLinear(input) {
   let text = input;
   let stripped = false;
   for (const tag of ["script", "style", "iframe"]) {
-    const lower = text.toLowerCase();
+    const lower = asciiLower(text);
     const openNeedle = `<${tag}`;
     const closeNeedle = `</${tag}>`;
     let out = "";
@@ -86,20 +96,35 @@ function stripActiveHtmlTagsLinear(input) {
   return { text, stripped };
 }
 
-/** Linear O(n) Markdown image neutralizer: ![alt](url) -> [图片已移除: alt] (ReDoS-safe) */
+/** Strict O(n) Markdown image neutralizer: ![alt](url) -> [图片已移除: alt] (supports multiline alt, ReDoS-safe) */
 function neutralizeMarkdownImagesLinear(input) {
   let out = "";
   let pos = 0;
+  let cachedCloseBracket = -2; // -2 unknown, -1 none remaining
   while (pos < input.length) {
     const start = input.indexOf("![", pos);
     if (start === -1) {
       out += input.slice(pos);
       break;
     }
-    const closeBracket = input.indexOf("]", start + 2);
-    if (closeBracket === -1 || input[closeBracket + 1] !== "(") {
-      out += input.slice(pos, start + 2);
-      pos = start + 2;
+    if (cachedCloseBracket !== -1 && cachedCloseBracket < start + 2) {
+      cachedCloseBracket = input.indexOf("]", start + 2);
+    }
+    if (cachedCloseBracket === -1) {
+      out += input.slice(pos);
+      break;
+    }
+    const closeBracket = cachedCloseBracket;
+    // If there is another "![" before closeBracket, advance to it so inner image can match without O(n^2)
+    const nestedStart = input.indexOf("![", start + 2);
+    if (nestedStart !== -1 && nestedStart < closeBracket) {
+      out += input.slice(pos, nestedStart);
+      pos = nestedStart;
+      continue;
+    }
+    if (input[closeBracket + 1] !== "(") {
+      out += input.slice(pos, closeBracket + 1);
+      pos = closeBracket + 1;
       continue;
     }
     const closeParen = input.indexOf(")", closeBracket + 2);
@@ -109,13 +134,13 @@ function neutralizeMarkdownImagesLinear(input) {
     }
     const alt = input.slice(start + 2, closeBracket);
     const urlPart = input.slice(closeBracket + 2, closeParen).trim();
-    if (alt.includes("\n") || urlPart.includes("\n") || !urlPart) {
-      out += input.slice(pos, start + 2);
-      pos = start + 2;
+    if (!urlPart || /[\r\n]/.test(urlPart)) {
+      out += input.slice(pos, closeBracket + 2);
+      pos = closeBracket + 2;
       continue;
     }
     out += input.slice(pos, start);
-    const label = alt.trim();
+    const label = alt.replace(/\s+/g, " ").trim();
     out += label ? `[图片已移除: ${label}]` : "[图片已移除]";
     pos = closeParen + 1;
   }

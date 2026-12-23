@@ -252,6 +252,9 @@ export function createStandaloneRuntime(overrides = {}) {
           sourceUrl: r.meta.sourceUrl,
           durationSec: r.meta.durationSec,
           desc: r.meta.desc || "",
+          language: r.language || "auto",
+          limitations: r.limitations || [],
+          tags: [r.meta.platform, r.route, r.meta.author].filter(Boolean),
           kind: "video",
         },
         route: { chosen: r.route },
@@ -260,7 +263,6 @@ export function createStandaloneRuntime(overrides = {}) {
           text: r.text,
           language: r.language || "auto",
         },
-        limitations: r.limitations || [],
       };
       const ingestInp = {
         kind: r.meta.platform,
