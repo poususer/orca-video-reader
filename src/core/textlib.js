@@ -128,11 +128,13 @@ function asciiSlug(value) {
   return parts && parts.length ? parts.slice(0, 3).join("-") : "";
 }
 function sourceTypeOf(inp, meta) {
-  const p = String(meta?.platform || inp?.site || "");
-  const kind = String(inp?.kind || "");
+  const p = String(meta?.platform || inp?.site || "").trim().toLowerCase();
+  const kind = String(inp?.kind || "").trim().toLowerCase();
   if (/抖音|douyin/i.test(p) || /douyin/i.test(kind)) return "douyin";
   if (/b站|bilibili/i.test(p) || kind.startsWith("bilibili")) return "bilibili";
-  if (/小红书|xiaohongshu|xhs/i.test(p)) return "xiaohongshu";
+  if (/小红书|xiaohongshu|xhs/i.test(p) || kind === "xiaohongshu") return "xiaohongshu";
+  if (["youtube", "x", "tiktok", "vimeo", "twitch", "weibo", "instagram", "webvideo"].includes(p)) return p;
+  if (["youtube", "x", "tiktok", "vimeo", "twitch", "weibo", "instagram", "webvideo"].includes(kind)) return kind;
   if (kind === "qq-voice" || /语音|ptt/i.test(p)) return "ptt";
   if (kind === "query") return "query";
   if (kind === "local") return "local";

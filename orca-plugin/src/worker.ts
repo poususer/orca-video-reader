@@ -5,7 +5,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import QRCode from 'qrcode'
 import { createStandaloneRuntime } from '../../src/runtime/standalone-ctx.js'
 import { clearBiliSession, createBiliQrLogin, pollBiliQrLogin } from '../../src/runtime/bili-auth.js'
-import { scanInjection } from '../../src/core/guard.js'
+import { sanitizeUntrusted, scanInjection } from '../../src/core/guard.js'
 import type { LibraryItemSummary, StatusOutput } from './protocol'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -159,8 +159,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     const digest = rt.getDigest(found.entry.id)
     const rawContent = String(found.text || '')
-    const cleanedContent = rt.cleanMarkdown(rawContent, found.entry.source_type)
-    const digestContent = digest ? digest.content : ''
+    const cleanedSan = sanitizeUntrusted(rt.cleanMarkdown(rawContent, found.entry.source_type))
+    const cleanedContent = cleanedSan.text
+    const digestContent = digest ? sanitizeUntrusted(digest.content).text : ''
     const activeView: 'cleaned' | 'digest' | 'raw' =
       view === 'digest' || view === 'raw' || view === 'cleaned'
         ? view
@@ -171,7 +172,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const activeContent =
       activeView === 'digest' ? digestContent : activeView === 'raw' ? rawContent : cleanedContent
     const lines = activeContent.split(/\r?\n/)
-    const hint = scanInjection(rawContent)
+    const hint = scanInjection(cleanedContent, { strippedHidden: cleanedSan.strippedHidden })
     return {
       ok: true,
       id: String(found.entry?.id || ref),

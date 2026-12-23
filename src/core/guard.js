@@ -18,14 +18,113 @@ const UNICODE_TAG_RE = /\uDB40[\uDC00-\uDC7F]/g;
 const CONTROL_RE = /[\x00-\x08\x0E-\x1F\x7F-\x84\x86-\x9F]/g;
 // Unusual line breaks normalized to \n
 const LINEBREAK_RE = /\r\n|\r|[\u2028\u2029\u0085\x0B\x0C]/g;
-// Hidden HTML comments and active tags
-const HTML_COMMENT_RE = /<!--[\s\S]*?-->/g;
-const HTML_ACTIVE_TAG_RE = /<(script|style|iframe)\b[^>]*>[\s\S]*?<\/\1>/gi;
-// Markdown image exfiltration: ![alt](url)
-const MD_IMAGE_RE = /!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
+
+/** Linear O(n) HTML comment stripper (ReDoS-safe) */
+function stripHtmlCommentsLinear(input) {
+  let out = "";
+  let pos = 0;
+  let stripped = false;
+  while (pos < input.length) {
+    const start = input.indexOf("<!--", pos);
+    if (start === -1) {
+      out += input.slice(pos);
+      break;
+    }
+    const end = input.indexOf("-->", start + 4);
+    if (end === -1) {
+      // Unclosed comment: keep literal text without quadratic rescanning
+      out += input.slice(pos);
+      break;
+    }
+    out += input.slice(pos, start);
+    pos = end + 3;
+    stripped = true;
+  }
+  return { text: out, stripped };
+}
+
+/** Linear O(n) stripper for <script>, <style>, <iframe> blocks (ReDoS-safe) */
+function stripActiveHtmlTagsLinear(input) {
+  let text = input;
+  let stripped = false;
+  for (const tag of ["script", "style", "iframe"]) {
+    const lower = text.toLowerCase();
+    const openNeedle = `<${tag}`;
+    const closeNeedle = `</${tag}>`;
+    let out = "";
+    let pos = 0;
+    let changed = false;
+    while (pos < text.length) {
+      const start = lower.indexOf(openNeedle, pos);
+      if (start === -1) {
+        out += text.slice(pos);
+        break;
+      }
+      const nextCh = lower[start + openNeedle.length] || "";
+      if (nextCh && !/[\s>\/]/.test(nextCh)) {
+        out += text.slice(pos, start + openNeedle.length);
+        pos = start + openNeedle.length;
+        continue;
+      }
+      const openEnd = lower.indexOf(">", start + openNeedle.length);
+      if (openEnd === -1) {
+        out += text.slice(pos);
+        break;
+      }
+      const closeStart = lower.indexOf(closeNeedle, openEnd + 1);
+      if (closeStart === -1) {
+        out += text.slice(pos);
+        break;
+      }
+      out += text.slice(pos, start);
+      pos = closeStart + closeNeedle.length;
+      changed = true;
+      stripped = true;
+    }
+    if (changed) text = out;
+  }
+  return { text, stripped };
+}
+
+/** Linear O(n) Markdown image neutralizer: ![alt](url) -> [图片已移除: alt] (ReDoS-safe) */
+function neutralizeMarkdownImagesLinear(input) {
+  let out = "";
+  let pos = 0;
+  while (pos < input.length) {
+    const start = input.indexOf("![", pos);
+    if (start === -1) {
+      out += input.slice(pos);
+      break;
+    }
+    const closeBracket = input.indexOf("]", start + 2);
+    if (closeBracket === -1 || input[closeBracket + 1] !== "(") {
+      out += input.slice(pos, start + 2);
+      pos = start + 2;
+      continue;
+    }
+    const closeParen = input.indexOf(")", closeBracket + 2);
+    if (closeParen === -1) {
+      out += input.slice(pos);
+      break;
+    }
+    const alt = input.slice(start + 2, closeBracket);
+    const urlPart = input.slice(closeBracket + 2, closeParen).trim();
+    if (alt.includes("\n") || urlPart.includes("\n") || !urlPart) {
+      out += input.slice(pos, start + 2);
+      pos = start + 2;
+      continue;
+    }
+    out += input.slice(pos, start);
+    const label = alt.trim();
+    out += label ? `[图片已移除: ${label}]` : "[图片已移除]";
+    pos = closeParen + 1;
+  }
+  return out;
+}
 
 /**
  * 确定性净化：只清除没有任何正当教学用途的字节级隐蔽载荷与图片外带，绝不删改正常正文。
+ * 全程 O(n) 线性扫描，防正则回溯 DoS。
  */
 export function sanitizeUntrusted(raw) {
   let text = String(raw || "");
@@ -40,29 +139,21 @@ export function sanitizeUntrusted(raw) {
   UNICODE_TAG_RE.lastIndex = 0;
 
   if (INVISIBLE_RE.test(text)) {
+    strippedHidden = true;
     text = text.replace(INVISIBLE_RE, "");
   }
   INVISIBLE_RE.lastIndex = 0;
 
-  if (HTML_COMMENT_RE.test(text)) {
-    strippedHidden = true;
-    text = text.replace(HTML_COMMENT_RE, "");
-  }
-  HTML_COMMENT_RE.lastIndex = 0;
+  const cmt = stripHtmlCommentsLinear(text);
+  if (cmt.stripped) strippedHidden = true;
+  text = cmt.text;
 
-  if (HTML_ACTIVE_TAG_RE.test(text)) {
-    strippedHidden = true;
-    text = text.replace(HTML_ACTIVE_TAG_RE, "");
-  }
-  HTML_ACTIVE_TAG_RE.lastIndex = 0;
+  const act = stripActiveHtmlTagsLinear(text);
+  if (act.stripped) strippedHidden = true;
+  text = act.text;
 
   text = text.replace(CONTROL_RE, "");
-
-  // Neutralize Markdown images to prevent auto-GET exfiltration in host renderers
-  text = text.replace(MD_IMAGE_RE, (_m, alt) => {
-    const label = String(alt || "").trim();
-    return label ? `[图片已移除: ${label}]` : "[图片已移除]";
-  });
+  text = neutralizeMarkdownImagesLinear(text);
 
   return { text, strippedHidden };
 }
@@ -76,6 +167,9 @@ export function neutralizeInline(raw, maxLen = 140) {
     .replace(/\s+/g, " ")
     .replace(/^[#>`*\-\s]+/, "")
     .replace(/`{3,}/g, "'''")
+    .replace(/</g, "‹")
+    .replace(/>/g, "›")
+    .replace(/"/g, "'")
     .trim();
   if (!maxLen || single.length <= maxLen) return single;
   return single.slice(0, Math.max(1, maxLen - 1)).trimEnd() + "…";
@@ -127,13 +221,17 @@ export function scanInjection(raw, opts = {}) {
   };
 }
 
+function escapeAttr(val, maxLen = 64) {
+  return neutralizeInline(val, maxLen).replace(/[^A-Za-z0-9._:-]/g, "_");
+}
+
 /**
  * 随机 nonce 隔离封套：防止攻击者在正文中伪造闭合标签逃逸。
  */
 export function wrapUntrusted(text, opts = {}) {
-  const nonce = String(opts.nonce || crypto.randomBytes(4).toString("hex"));
-  const id = neutralizeInline(opts.id || "unknown", 64);
-  const view = neutralizeInline(opts.view || "cleaned", 32);
+  const nonce = escapeAttr(opts.nonce || crypto.randomBytes(4).toString("hex"), 16);
+  const id = escapeAttr(opts.id || "unknown", 64);
+  const view = escapeAttr(opts.view || "cleaned", 32);
   const risk = opts.hint?.flagged ? "flagged" : "none";
   const hintAttr =
     opts.hint?.flagged && Array.isArray(opts.hint.lines) && opts.hint.lines.length
@@ -141,8 +239,7 @@ export function wrapUntrusted(text, opts = {}) {
       : "";
 
   // Escape any closing tag attempts or literal nonce collisions in body
-  let safeBody = String(text || "")
-    .replace(/<\/untrusted_video_content/gi, "<\\/untrusted_video_content");
+  let safeBody = String(text || "").replace(/<\/untrusted_video_content/gi, "<\\/untrusted_video_content");
   if (nonce && safeBody.includes(nonce)) {
     safeBody = safeBody.split(nonce).join("[nonce-escaped]");
   }

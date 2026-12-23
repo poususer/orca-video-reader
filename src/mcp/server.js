@@ -198,6 +198,15 @@ function sanitizeMetaFields(meta) {
   if (copy.title) copy.title = neutralizeInline(copy.title, 140);
   if (copy.author) copy.author = neutralizeInline(copy.author, 80);
   if (copy.desc) copy.desc = neutralizeInline(copy.desc, 260);
+  // Never expose raw untrusted comments/danmaku arrays outside the untrusted envelope in pointer responses
+  if (Array.isArray(copy.comments)) {
+    copy.commentCount = copy.comments.length;
+    delete copy.comments;
+  }
+  if (Array.isArray(copy.danmaku)) {
+    copy.danmakuCount = copy.danmaku.length;
+    delete copy.danmaku;
+  }
   return copy;
 }
 

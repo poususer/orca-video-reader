@@ -15,6 +15,7 @@ test("detectGenericPlatform identifies YouTube, X, TikTok, and generic sites", (
   assert.equal(detectGenericPlatform("https://twitter.com/openai/status/999"), "x");
   assert.equal(detectGenericPlatform("https://www.tiktok.com/@demo/video/12345"), "tiktok");
   assert.equal(detectGenericPlatform("https://vimeo.com/123456"), "vimeo");
+  assert.equal(detectGenericPlatform("https://evilyoutube.com/watch?v=1"), "webvideo");
   assert.equal(detectGenericPlatform("https://example.org/watch/1"), "webvideo");
 });
 

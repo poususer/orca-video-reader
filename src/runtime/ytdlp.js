@@ -47,7 +47,7 @@ export function isBiliOrDouyinSource(source) {
 export function detectGenericPlatform(url) {
   try {
     const host = new URL(url).hostname.toLowerCase().replace(/^www\./, "");
-    if (host === "youtu.be" || host.endsWith("youtube.com")) return "youtube";
+    if (host === "youtu.be" || host === "youtube.com" || host.endsWith(".youtube.com")) return "youtube";
     if (host === "x.com" || host === "twitter.com" || host.endsWith(".twitter.com") || host.endsWith(".x.com")) return "x";
     if (host === "tiktok.com" || host.endsWith(".tiktok.com")) return "tiktok";
     if (host === "vimeo.com" || host.endsWith(".vimeo.com")) return "vimeo";
@@ -186,16 +186,17 @@ export async function fetchViaYtDlp(rawSource, opts = {}) {
   // Step 1: Fetch metadata JSON
   const { stdout: jsonOut } = await execFileAsync(
     ytDlpBin,
-    ["--dump-single-json", "--no-playlist", "--skip-download", "--no-warnings", url],
+    ["--dump-single-json", "--no-playlist", "--skip-download", "--no-warnings", "--", url],
     execOpts
   );
   const info = JSON.parse(String(jsonOut || "{}").trim());
-  const platform = detectGenericPlatform(info.webpage_url || url);
+  const rawWebpageUrl = String(info.webpage_url || "").trim();
+  const canonicalUrl = /^https?:\/\//i.test(rawWebpageUrl) ? rawWebpageUrl : url;
+  const platform = detectGenericPlatform(canonicalUrl);
   const title = String(info.title || info.fulltitle || url).trim().slice(0, 140);
   const author = String(info.uploader || info.channel || info.creator || "").trim().slice(0, 80);
   const durationSec = Number(info.duration) || 0;
   const desc = String(info.description || "").trim().slice(0, 4000);
-  const canonicalUrl = String(info.webpage_url || url).trim();
 
   const meta = {
     title,
@@ -211,7 +212,7 @@ export async function fetchViaYtDlp(rawSource, opts = {}) {
     const subPick = !opts.forceAsr ? pickSubtitleLang(info) : null;
 
     // Step 2: Try platform subtitles first (0 video download, 0 ASR cost)
-    if (subPick) {
+    if (subPick && /^[A-Za-z0-9._-]{1,24}$/.test(subPick.lang)) {
       const subArgs = [
         "--no-playlist",
         "--skip-download",
@@ -223,6 +224,7 @@ export async function fetchViaYtDlp(rawSource, opts = {}) {
         "vtt/srt/best",
         "-o",
         path.join(tmpDir, "sub.%(ext)s"),
+        "--",
         canonicalUrl,
       ];
       try {
@@ -265,7 +267,7 @@ export async function fetchViaYtDlp(rawSource, opts = {}) {
       if (opts.ffmpegBin) {
         audioArgs.push("--ffmpeg-location", path.dirname(opts.ffmpegBin));
       }
-      audioArgs.push(canonicalUrl);
+      audioArgs.push("--", canonicalUrl);
       await execFileAsync(ytDlpBin, audioArgs, { ...execOpts, timeout: 240_000 });
 
       const audioFile = fs

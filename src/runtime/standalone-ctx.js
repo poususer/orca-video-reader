@@ -244,29 +244,38 @@ export function createStandaloneRuntime(overrides = {}) {
         maxAsrSeconds: config.maxAsrSeconds,
         log: ctx.logger.warn,
       });
-      const ingested = engine.textlib.ingest({
-        title: r.meta.title,
-        source_type: r.meta.platform,
-        platform: r.meta.platform,
-        author: r.meta.author,
-        source_url: r.meta.sourceUrl,
-        canonical_url: r.meta.sourceUrl,
-        route: r.route,
-        content_kind: r.route,
-        confidence: r.route === "subtitle" ? "high" : r.route === "asr" ? "medium" : "low",
-        language: r.language || "auto",
-        desc: r.meta.desc || "",
-        text: r.text,
+      const ingestResult = {
+        meta: {
+          title: r.meta.title,
+          author: r.meta.author,
+          platform: r.meta.platform,
+          sourceUrl: r.meta.sourceUrl,
+          durationSec: r.meta.durationSec,
+          desc: r.meta.desc || "",
+          kind: "video",
+        },
+        route: { chosen: r.route },
+        transcript: {
+          source: r.route === "subtitle" ? "subtitle" : r.route === "asr" ? "asr" : "webpage",
+          text: r.text,
+          language: r.language || "auto",
+        },
         limitations: r.limitations || [],
-        tags: [r.meta.platform, r.route, r.meta.author].filter(Boolean),
-      });
-      const archive = ingested?.id
+      };
+      const ingestInp = {
+        kind: r.meta.platform,
+        url: r.meta.sourceUrl,
+        site: r.meta.platform,
+      };
+      const ingested = engine.textlib.ingest(ingestResult, ingestInp, `url:${r.meta.sourceUrl}`);
+      const shown = ingested?.id ? engine.textlib.show(ingested.id) : null;
+      const archive = shown
         ? {
-            id: ingested.id,
-            title: ingested.title || r.meta.title,
-            path: ingested.path,
-            relative: ingested.relative,
-            wordCount: ingested.word_count || r.text.length,
+            id: shown.entry.id,
+            title: shown.entry.title || r.meta.title,
+            path: shown.path,
+            relative: shown.entry.path,
+            wordCount: shown.entry.word_count || r.text.length,
           }
         : findArchiveForUrl(r.meta.sourceUrl, r.meta.title);
       const settings = loadUserSettings(dataRoot);
@@ -328,6 +337,8 @@ export function createStandaloneRuntime(overrides = {}) {
             const archive = findArchiveForUrl(data?.meta?.sourceUrl || target, data?.meta?.title || "");
             const settings = loadUserSettings(dataRoot);
             const digestInfo = archive?.id ? loadDigest(textlibRoot, archive.id) : null;
+            const shown = archive?.id ? engine.textlib.show(archive.id) : null;
+            const injectionHint = shown ? scanInjection(shown.text) : { flagged: false, lines: [], hiddenPayload: false };
             return {
               ok: true,
               via: "local-bridge-fallback",
@@ -336,7 +347,8 @@ export function createStandaloneRuntime(overrides = {}) {
               transcriptSource: data.transcriptSource || null,
               chars: data.chars || 0,
               archive,
-              readStrategy: buildReadStrategy(Number(data.chars || 0), settings, digestInfo),
+              injectionHint,
+              readStrategy: buildReadStrategy(Number(data.chars || 0), settings, digestInfo, injectionHint),
             };
           }
         } catch {
