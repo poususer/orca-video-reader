@@ -431,7 +431,7 @@ export default function Panel() {
       <Stack gap="md">
         <Row justify="between" align="center" wrap>
           <Stack gap="none">
-            <Heading level={2}>Video Understand</Heading>
+            <Heading level={2}>Video Reader</Heading>
             <Text size="xs" muted>
               把视频变成可检索的本地笔记
             </Text>

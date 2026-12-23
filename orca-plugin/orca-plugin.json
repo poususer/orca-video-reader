@@ -1,9 +1,9 @@
 {
   "manifestVersion": 2,
-  "id": "video-understand",
-  "name": "Video Understand",
+  "id": "video-reader",
+  "name": "Video Reader",
   "version": "0.1.0",
-  "description": "Standalone Bilibili/Douyin video transcript fetcher, semantic textlib browser, and Bilibili QR login panel for Orca.",
+  "description": "Standalone Bilibili/Douyin video transcript reader, semantic text library, and Bilibili QR login panel for Orca.",
   "engines": {
     "orca": ">=1.4.246"
   },
@@ -13,8 +13,8 @@
   "contributes": {
     "panels": [
       {
-        "id": "video-understand",
-        "title": "Video Understand",
+        "id": "video-reader",
+        "title": "Video Reader",
         "icon": "blocks",
         "entry": "src/panel.tsx",
         "ui": "components"

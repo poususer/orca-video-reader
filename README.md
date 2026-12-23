@@ -1,6 +1,6 @@
-# video-understand-mcp
+# Video Reader (`video-understand-mcp`)
 
-零第三方依赖的独立视频理解（B 站 WBI 字幕 / 相关性校验 / 抖音解析 / 分段 ASR）与本地语义文本库 MCP Server + CLI。
+面向 Orca、Codex CLI 与 Claude Code 的独立视频阅读器、本地语义文本库与 MCP Server（支持 B 站 WBI 字幕 / 抖音解析 / 分段 ASR / 零成本清洗 / 可复用提纯要点）。
 
 从 DSH / Aurabot 中彻底解耦，可同时接入 **Orca Bot**、**Codex CLI**、**Claude Code** 或任意支持标准 MCP (stdio) 的客户端；与本地语义文本库共享存档，采用**指针返回 + 按行局部读取**模式避免长字幕撑爆对话上下文。
 
