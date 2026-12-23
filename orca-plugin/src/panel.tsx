@@ -190,7 +190,12 @@ async function saveReadSettings(patchOverride?: {
     set(asrModelAtom, res.settings.asrModel)
     set(hasAsrApiKeyAtom, Boolean(res.settings.hasAsrApiKey))
     if (apiKey) set(asrApiKeyInputAtom, '')
-    set(settingsSavedTip, `已保存 · 分流阈值 ${res.settings.workerThresholdChars} 字`)
+    set(
+      settingsSavedTip,
+      apiKey
+        ? '已保存 · 云端 ASR Key 已生效'
+        : `已保存 · 分流阈值 ${res.settings.workerThresholdChars} 字`
+    )
     await refreshAll()
   }
 }
@@ -811,7 +816,7 @@ export default function Panel() {
                     />
                     <Input
                       label={read(hasAsrApiKeyAtom) ? '云端 ASR API Key（已配置，留空保持不变）' : '云端 ASR API Key（可选，留空走本机离线）'}
-                      placeholder="sk-..."
+                      placeholder={read(hasAsrApiKeyAtom) ? '已保存（输入新 Key 可覆盖）' : '粘贴 API Key（如 sk-... / pk-...）'}
                       value={read(asrApiKeyInputAtom)}
                       onChange={(v) => set(asrApiKeyInputAtom, v)}
                       onSubmit={() => void saveReadSettings()}
