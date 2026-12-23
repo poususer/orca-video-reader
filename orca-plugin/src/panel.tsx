@@ -367,8 +367,8 @@ function renderLibraryRow(item: LibraryItemSummary, confirming: boolean) {
     <Box
       key={item.id}
       direction="row"
-      align="center"
-      gap="xs"
+      align="start"
+      gap="none"
       radius="md"
       border
       background="card"
@@ -384,14 +384,14 @@ function renderLibraryRow(item: LibraryItemSummary, confirming: boolean) {
           />
         </List>
       </Box>
-      <Box paddingX="xs" shrink={false}>
+      <Box shrink={false}>
         <IconButton
-          icon="delete"
+          icon="close"
           label={`删除存档：${item.title}`}
           tooltip="删除这条存档"
           variant="ghost"
-          tone="danger"
-          size="sm"
+          tone="neutral"
+          size="xs"
           onPress={() => set(pendingRemove, item.id)}
         />
       </Box>
@@ -693,7 +693,7 @@ export default function Panel() {
             </Box>
           </Tab>
 
-          <Tab value="auth" label="B 站" icon="globe">
+          <Tab value="auth" label="B 站登录" icon="globe">
             <Box paddingY="sm">
               <Stack gap="md">
                 <Box padding="md" radius="lg" border background="card">
