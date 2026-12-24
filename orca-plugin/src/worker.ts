@@ -169,15 +169,14 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('library.list', async (input) => {
     const rt = getRuntime()
     const query = String(input?.query || '').trim()
-    const platform = input?.platform || 'all'
+    const platform = String(input?.platform || 'all').trim().toLowerCase()
     const limit = Math.min(Math.max(Number(input?.limit) || 200, 1), 500)
     let rows = query ? rt.textlib.find(query, { limit: 500 }) || [] : rt.textlib.list({ limit: 500 }) || []
-    if (platform === 'bilibili' || platform === 'douyin') {
-      rows = rows.filter((row: Record<string, any>) => String(row.source_type || row.sourceType || '') === platform)
-    } else if (platform === 'other') {
+    if (platform && platform !== 'all') {
       rows = rows.filter((row: Record<string, any>) => {
-        const st = String(row.source_type || row.sourceType || '')
-        return st !== 'bilibili' && st !== 'douyin'
+        const raw = String(row.source_type || row.sourceType || '').trim().toLowerCase()
+        const normalized = !raw || raw === '-' || raw === 'unknown' ? 'other' : raw
+        return normalized === platform
       })
     }
     const digestSet = new Set<string>()
@@ -225,7 +224,10 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     const digest = rt.getDigest(found.entry.id)
     const rawContent = String(found.text || '')
-    const cleanedSan = sanitizeUntrusted(rt.cleanMarkdown(rawContent, found.entry.source_type))
+    // Match MCP textlib_show(view="cleaned") and quarantined reader: exclude high-risk comments & danmaku by default.
+    const cleanedSan = sanitizeUntrusted(
+      rt.cleanMarkdown(rawContent, found.entry.source_type, { include: ['description'] })
+    )
     const cleanedContent = cleanedSan.text
     const digestContent = digest ? sanitizeUntrusted(digest.content).text : ''
     const activeView: 'cleaned' | 'digest' | 'raw' =

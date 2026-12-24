@@ -429,3 +429,129 @@ test('home safety notice and settings ASR model Select fetch cleanly with zero w
   assert.deepEqual(settingsView.warnings, [])
   await settingsView.unmount()
 })
+
+test('library: dynamic platform filter shows only present platforms and collapses >3 into overflow Select', async () => {
+  const globalItems = [
+    { id: 'g1', title: 'YT Talk 1', author: 'A', sourceType: 'youtube', sourceUrl: 'https://youtu.be/1', route: 'subtitle', wordCount: 500, ingestedAt: '2026-12-24T00:00:00Z', path: 'g1.md', hasDigest: false },
+    { id: 'g2', title: 'X Thread', author: 'B', sourceType: 'x', sourceUrl: 'https://x.com/u/status/1', route: 'asr', wordCount: 300, ingestedAt: '2026-12-24T00:00:00Z', path: 'g2.md', hasDigest: false }
+  ]
+  const globalHost = mockHost({
+    requests: {
+      'status.get': () => ({
+        hasBiliCookie: false,
+        biliUname: '',
+        biliMid: '',
+        ffmpegReady: true,
+        ytDlpReady: true,
+        asrLocalReady: true,
+        asrCloudReady: false,
+        textlibRoot: '/tmp/textlib',
+        itemCount: globalItems.length,
+        bridgeFallbackUrl: '',
+        settings: {
+          uiLanguage: 'en',
+          readMode: 'auto',
+          workerThresholdChars: 5000,
+          douyinMatchBilibili: true,
+          fetchComments: false,
+          fetchDanmaku: false,
+          asrMode: 'auto',
+          asrApiBase: 'https://api.siliconflow.cn/v1',
+          asrModel: 'FunAudioLLM/SenseVoiceSmall',
+          hasAsrApiKey: false
+        }
+      }),
+      'library.list': () => ({ items: globalItems })
+    }
+  })
+  const globalView = await mount(panel, { host: globalHost, persisted: { plugin: { tab: 'library' } } })
+  assert.ok(globalView.find({ type: 'Button', text: 'All' }))
+  assert.ok(globalView.find({ type: 'Button', text: 'YouTube' }))
+  assert.ok(globalView.find({ type: 'Button', text: 'X' }))
+  assert.equal(globalView.find({ type: 'Button', text: 'Bilibili' }), null)
+  assert.equal(globalView.find({ type: 'Button', text: 'Douyin' }), null)
+  assert.equal(globalView.find({ type: 'Select', label: 'More platforms' }), null)
+  assert.deepEqual(globalView.errors, [])
+  assert.deepEqual(globalView.warnings, [])
+  await globalView.unmount()
+
+  const manyItems = [
+    { id: 'm1', title: 'B站视频1', author: 'UP', sourceType: 'bilibili', sourceUrl: 'https://bilibili.com/video/BV1', route: 'subtitle', wordCount: 800, ingestedAt: '2026-12-24T00:00:00Z', path: 'm1.md', hasDigest: false },
+    { id: 'm2', title: 'B站视频2', author: 'UP', sourceType: 'bilibili', sourceUrl: 'https://bilibili.com/video/BV2', route: 'subtitle', wordCount: 700, ingestedAt: '2026-12-24T00:00:00Z', path: 'm2.md', hasDigest: false },
+    { id: 'm3', title: 'B站视频3', author: 'UP', sourceType: 'bilibili', sourceUrl: 'https://bilibili.com/video/BV3', route: 'subtitle', wordCount: 600, ingestedAt: '2026-12-24T00:00:00Z', path: 'm3.md', hasDigest: false },
+    { id: 'm4', title: 'YouTube 1', author: 'YT', sourceType: 'youtube', sourceUrl: 'https://youtu.be/a', route: 'subtitle', wordCount: 500, ingestedAt: '2026-12-24T00:00:00Z', path: 'm4.md', hasDigest: false },
+    { id: 'm5', title: 'YouTube 2', author: 'YT', sourceType: 'youtube', sourceUrl: 'https://youtu.be/b', route: 'subtitle', wordCount: 400, ingestedAt: '2026-12-24T00:00:00Z', path: 'm5.md', hasDigest: false },
+    { id: 'm6', title: '抖音1', author: 'DY', sourceType: 'douyin', sourceUrl: 'https://douyin.com/video/1', route: 'asr', wordCount: 300, ingestedAt: '2026-12-24T00:00:00Z', path: 'm6.md', hasDigest: false },
+    { id: 'm7', title: '抖音2', author: 'DY', sourceType: 'douyin', sourceUrl: 'https://douyin.com/video/2', route: 'asr', wordCount: 300, ingestedAt: '2026-12-24T00:00:00Z', path: 'm7.md', hasDigest: false },
+    { id: 'm8', title: 'X Clip', author: 'X', sourceType: 'x', sourceUrl: 'https://x.com/a/status/1', route: 'asr', wordCount: 200, ingestedAt: '2026-12-24T00:00:00Z', path: 'm8.md', hasDigest: false },
+    { id: 'm9', title: 'TikTok Clip', author: 'TT', sourceType: 'tiktok', sourceUrl: 'https://tiktok.com/@a/video/1', route: 'asr', wordCount: 150, ingestedAt: '2026-12-24T00:00:00Z', path: 'm9.md', hasDigest: false }
+  ]
+  const manyHost = mockHost({
+    requests: {
+      'status.get': () => ({
+        hasBiliCookie: false,
+        biliUname: '',
+        biliMid: '',
+        ffmpegReady: true,
+        ytDlpReady: true,
+        asrLocalReady: true,
+        asrCloudReady: false,
+        textlibRoot: '/tmp/textlib',
+        itemCount: manyItems.length,
+        bridgeFallbackUrl: '',
+        settings: {
+          uiLanguage: 'zh',
+          readMode: 'auto',
+          workerThresholdChars: 5000,
+          douyinMatchBilibili: true,
+          fetchComments: false,
+          fetchDanmaku: false,
+          asrMode: 'auto',
+          asrApiBase: 'https://api.siliconflow.cn/v1',
+          asrModel: 'FunAudioLLM/SenseVoiceSmall',
+          hasAsrApiKey: false
+        }
+      }),
+      'library.list': () => ({ items: manyItems }),
+      'library.show': () => ({
+        ok: true,
+        id: 'm1',
+        title: 'B站视频1',
+        author: 'UP',
+        sourceType: 'bilibili',
+        route: 'subtitle',
+        path: 'm1.md',
+        sourceUrl: 'https://bilibili.com/video/BV1',
+        view: 'cleaned',
+        hasDigest: false,
+        totalLines: 4,
+        content: '[00:01] 正文内容',
+        cleanedContent: '[00:01] 正文内容',
+        rawContent: '# B站视频1\n\n## 字幕\n[00:01] 正文内容\n\n## 高赞评论\n- 某条评论'
+      })
+    }
+  })
+  const manyView = await mount(panel, { host: manyHost, persisted: { plugin: { tab: 'library' } } })
+  // Top 3 by count show as chips: B站 (3), YouTube (2), 抖音 (2)
+  assert.ok(manyView.find({ type: 'Button', text: '全部' }))
+  assert.ok(manyView.find({ type: 'Button', text: 'B站' }))
+  assert.ok(manyView.find({ type: 'Button', text: 'YouTube' }))
+  assert.ok(manyView.find({ type: 'Button', text: '抖音' }))
+  // Overflow platforms (X, TikTok) are NOT rendered as chips, but inside the Select dropdown
+  assert.equal(manyView.find({ type: 'Button', text: 'X' }), null)
+  assert.equal(manyView.find({ type: 'Button', text: 'TikTok' }), null)
+  const moreSelect = manyView.find({ type: 'Select', label: '更多平台' })
+  assert.ok(moreSelect)
+  await manyView.select(moreSelect, 'tiktok')
+  assert.ok(manyView.find({ type: 'ListItem', label: 'TikTok Clip' }))
+  assert.equal(manyView.find({ type: 'ListItem', label: 'B站视频1' }), null)
+  assert.equal(manyView.find({ type: 'ListItem', label: 'X Clip' }), null)
+
+  // Return to all and open detail to check isolation hint in cleaned view
+  await manyView.press({ type: 'Button', text: '全部' })
+  await manyView.press({ type: 'ListItem', label: 'B站视频1' })
+  assert.ok(manyView.find({ type: 'Text', text: /已默认隔离评论与弹幕/ }))
+  assert.deepEqual(manyView.errors, [])
+  assert.deepEqual(manyView.warnings, [])
+  await manyView.unmount()
+})
