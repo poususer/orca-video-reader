@@ -289,6 +289,8 @@ test('settings tab: supports one-click MCP bot registration, disconnect, and on-
   assert.equal(homeView.valueOf(botSwitch), false)
   await homeView.toggle(botSwitch)
   assert.equal(registeredBot, '梅丽')
+  // Once >=1 bot is connected, MCP card collapses to a summary row on Home; open it to disconnect
+  await homeView.toggle({ type: 'Collapsible', label: /MCP 接入 · 已接入 1 个 Bot/ })
   assert.equal(homeView.valueOf(botSwitch), true)
   await homeView.toggle(botSwitch)
   assert.equal(unregisteredBot, '梅丽')
@@ -376,7 +378,7 @@ test('reader model selector: fetches models on demand and renders Select with ze
       }
     }
   })
-  const view = await mount(panel, { host, persisted: { plugin: { tab: 'fetch' } } })
+  const view = await mount(panel, { host, persisted: { plugin: { tab: 'auth' } } })
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.warnings, [])
   await view.press({ type: 'Button', text: '获取模型列表' })
