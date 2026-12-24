@@ -5,6 +5,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
+import { listPythonCandidates } from "./asr.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -119,35 +120,8 @@ export async function registerMcpToOrcaBot(botName, pluginRoot, opts = {}) {
 }
 
 export function detectAnyPython(explicitPython = "") {
-  const candidates = [
-    explicitPython,
-    process.env.ASR_PYTHON_PATH || "",
-    "/opt/homebrew/bin/python3",
-    "/usr/local/bin/python3",
-    "/usr/bin/python3",
-    path.join(os.homedir(), "AppData", "Local", "Programs", "Python", "Python313", "python.exe"),
-    path.join(os.homedir(), "AppData", "Local", "Programs", "Python", "Python312", "python.exe"),
-    path.join(os.homedir(), "AppData", "Local", "Programs", "Python", "Python311", "python.exe"),
-  ].filter(Boolean);
-
-  for (const c of candidates) {
-    if (fs.existsSync(c)) return c;
-  }
-
-  const cmd = process.platform === "win32" ? "where" : "which";
-  for (const bin of process.platform === "win32" ? ["python", "python3"] : ["python3", "python"]) {
-    try {
-      const out = execFileSync(cmd, [bin], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5000 });
-      const first = out
-        .split(/\r?\n/)
-        .map((s) => s.trim())
-        .find((s) => s && !/WindowsApps\\python/i.test(s) && fs.existsSync(s));
-      if (first) return first;
-    } catch {
-      // ignore
-    }
-  }
-  return "";
+  const candidates = listPythonCandidates(explicitPython);
+  return candidates[0] || "";
 }
 
 async function downloadFileWithMirrors(filename, destPath, minBytes, fetchImpl = fetch) {
@@ -172,6 +146,10 @@ async function downloadFileWithMirrors(filename, destPath, minBytes, fetchImpl =
       const ws = fs.createWriteStream(partPath);
       await pipeline(Readable.fromWeb(res.body), ws);
       const size = fs.statSync(partPath).size;
+      const expectedLen = Number(res.headers?.get?.("content-length") || 0);
+      if (expectedLen > 0 && size !== expectedLen) {
+        throw new Error(`Downloaded ${filename} truncated (${size}/${expectedLen} bytes)`);
+      }
       if (size < minBytes) {
         throw new Error(`Downloaded ${filename} too small (${size} bytes)`);
       }

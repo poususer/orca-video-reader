@@ -5,10 +5,19 @@ import os from "node:os";
 import path from "node:path";
 import {
   buildMcpConfigInfo,
+  detectAnyPython,
   listOrcaBots,
   registerMcpToOrcaBot,
   installLocalAsr,
 } from "../src/runtime/setup.js";
+import { listPythonCandidates } from "../src/runtime/asr.js";
+
+test("detectAnyPython and listPythonCandidates share identical resolution order and filter WindowsApps", () => {
+  const candidates = listPythonCandidates();
+  assert.equal(Array.isArray(candidates), true);
+  assert.equal(candidates.some((p) => /WindowsApps[\\/]python/i.test(p)), false);
+  assert.equal(detectAnyPython(), candidates[0] || "");
+});
 
 test("buildMcpConfigInfo builds exact node command and JSON snippet", () => {
   const info = buildMcpConfigInfo("C:\\plugins\\video-reader");

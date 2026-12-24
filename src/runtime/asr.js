@@ -13,8 +13,8 @@ const DEFAULT_MODEL_SUBDIR = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17
 
 export const ASR_PROVIDERS = ["openai", "dashscope", "deepgram", "volcengine"];
 
-export function detectPythonWithSherpa(explicitPython = "") {
-  const candidates = [
+export function listPythonCandidates(explicitPython = "") {
+  const staticCandidates = [
     explicitPython,
     process.env.ASR_PYTHON_PATH || "",
     "/opt/homebrew/bin/python3",
@@ -24,12 +24,44 @@ export function detectPythonWithSherpa(explicitPython = "") {
     path.join(os.homedir(), "AppData", "Local", "Programs", "Python", "Python312", "python.exe"),
     path.join(os.homedir(), "AppData", "Local", "Programs", "Python", "Python311", "python.exe"),
     path.join(os.homedir(), "AppData", "Roaming", "uv", "venv", "Scripts", "python.exe"),
-    "python3",
-    "python",
   ].filter(Boolean);
 
-  for (const py of candidates) {
-    if (py !== "python" && py !== "python3" && !fs.existsSync(py)) continue;
+  const seen = new Set();
+  const out = [];
+  const pushIfValid = (p) => {
+    const norm = String(p || "").trim();
+    if (!norm || seen.has(norm)) return;
+    if (/WindowsApps[\\/]python/i.test(norm)) return;
+    if (fs.existsSync(norm)) {
+      seen.add(norm);
+      out.push(norm);
+    }
+  };
+
+  for (const c of staticCandidates) pushIfValid(c);
+
+  const cmd = process.platform === "win32" ? "where" : "which";
+  const bins = process.platform === "win32" ? ["python", "python3"] : ["python3", "python"];
+  for (const bin of bins) {
+    try {
+      const stdout = execFileSync(cmd, [bin], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        timeout: 5000,
+        windowsHide: true,
+      });
+      for (const line of stdout.split(/\r?\n/)) {
+        pushIfValid(line);
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return out;
+}
+
+export function detectPythonWithSherpa(explicitPython = "") {
+  for (const py of listPythonCandidates(explicitPython)) {
     try {
       execFileSync(py, ["-c", "import sherpa_onnx"], {
         stdio: "ignore",
