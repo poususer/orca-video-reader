@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import fs from "node:fs";
+import path from "node:path";
 import readline from "node:readline";
+import { fileURLToPath } from "node:url";
 import {
   MCP_SECURITY_INSTRUCTIONS,
   neutralizeInline,
@@ -10,9 +12,19 @@ import {
 } from "../core/guard.js";
 import { createStandaloneRuntime } from "../runtime/standalone-ctx.js";
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+function readPackageVersion() {
+  try {
+    const raw = fs.readFileSync(path.resolve(__dirname, "..", "..", "package.json"), "utf8");
+    return String(JSON.parse(raw)?.version || "0.4.5");
+  } catch {
+    return "0.4.5";
+  }
+}
+
 const SERVER_INFO = {
-  name: "video-understand-mcp",
-  version: "0.1.0",
+  name: "video-reader",
+  version: readPackageVersion(),
 };
 
 const TOOLS = [

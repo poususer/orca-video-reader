@@ -55,15 +55,50 @@ export function detectFfmpeg(explicitPath = "") {
     "/opt/homebrew/bin/ffmpeg",
     "/usr/local/bin/ffmpeg",
     "/usr/bin/ffmpeg",
-  ].filter(Boolean);
+  ];
 
-  for (const c of candidates) {
+  if (process.platform === "win32") {
+    const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
+    const programData = process.env.ProgramData || "C:\\ProgramData";
+    candidates.push(
+      path.join(localAppData, "Microsoft", "WinGet", "Links", "ffmpeg.exe"),
+      path.join(os.homedir(), "scoop", "shims", "ffmpeg.exe"),
+      path.join(programData, "chocolatey", "bin", "ffmpeg.exe"),
+      "C:\\ffmpeg\\bin\\ffmpeg.exe"
+    );
+    const wingetPkgs = path.join(localAppData, "Microsoft", "WinGet", "Packages");
+    try {
+      if (fs.existsSync(wingetPkgs)) {
+        for (const pkg of fs.readdirSync(wingetPkgs)) {
+          if (!/ffmpeg/i.test(pkg)) continue;
+          const pkgDir = path.join(wingetPkgs, pkg);
+          try {
+            for (const sub of fs.readdirSync(pkgDir)) {
+              const bin = path.join(pkgDir, sub, "bin", "ffmpeg.exe");
+              if (fs.existsSync(bin)) candidates.push(bin);
+            }
+          } catch {
+            // ignore
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  for (const c of candidates.filter(Boolean)) {
     if (fs.existsSync(c)) return c;
   }
 
   try {
     const cmd = process.platform === "win32" ? "where" : "which";
-    const out = execFileSync(cmd, ["ffmpeg"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5000 });
+    const out = execFileSync(cmd, ["ffmpeg"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 5000,
+      windowsHide: true,
+    });
     const first = out.split(/\r?\n/).map((s) => s.trim()).find(Boolean);
     if (first && fs.existsSync(first)) return first;
   } catch {
