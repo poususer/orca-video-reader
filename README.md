@@ -62,4 +62,4 @@ orca plugin release-entry . --json
 ---
 
 ## License / 开源协议
-Licensed under **MITNC-1.0** — see [LICENSE](./LICENSE).
+Licensed under **MIT** — see [LICENSE](./LICENSE).
