@@ -1,65 +1,87 @@
-# Video Reader (Orca Plugin + MCP Server)
+<p align="center">
+  <img src="./assets/readme/hero.svg" width="100%" alt="Video Reader — Turn YouTube, X, TikTok, Bilibili, Douyin and 1,000+ video sites into a searchable, prompt-injection-isolated local note library for AI agents">
+</p>
 
-> Turn YouTube, X (Twitter), TikTok, Bilibili, Douyin & 1,000+ video sites into a searchable, prompt-injection-hardened local note library for AI agents.
->
-> 把 YouTube、X、TikTok、B 站、抖音等全球 1,000+ 平台视频变成可检索、防提示词注入的本地笔记库（原生 Orca 插件 + 标准 MCP Server）。
+> 把 YouTube、X、TikTok、B 站、抖音等全球 1,000+ 平台视频变成可检索、防提示词注入的本地笔记库 —— 原生 **Orca 插件** + 独立 **MCP Server**（一套本地代码，所有 AI Agent 共享同一份文本库）。
 
----
-
-## Highlights / 核心特性
-
-- **Global + China Tailored Extraction / 全球通用 + 国内深度特调**
-  - **1,000+ Global Sites via `yt-dlp`**: YouTube, X/Twitter, TikTok, Vimeo, Twitch, podcasts, and more. Fetches official/auto captions first (0 video download, 0 ASR cost), falling back to chunked audio ASR when captions are unavailable.
-  - **Bilibili & Douyin Native Engine**: Built-in Bilibili QR login (local-only credentials), WBI AI subtitles, top comments & hot danmaku; Douyin keyless share-page extraction + optional Bilibili mirror subtitle matching.
-- **Dual-Mode ASR / 云端 + 本机离线双模语音转写**
-  - **Local Offline (Free)**: Runs `sherpa-onnx` SenseVoice int8 locally on CPU — zero API fees, audio never leaves your machine.
-  - **Cloud API Presets**: Native support for OpenAI, Groq, Deepgram Nova-3, Aliyun DashScope (`qwen3-asr-flash`), SiliconFlow, Fireworks, Volcengine Doubao, and custom OpenAI-compatible endpoints.
-- **5-Layer Indirect Prompt-Injection Defense / 5 层防提示词注入架构**
-  - **O(n) Deterministic Sanitizer**: Strips zero-width/bidi controls, Unicode Tag smuggling (`U+E0000`), hidden HTML comments/`<script>`, and neutralizes single-line, multiline, and nested Markdown image exfiltration (`![...](url)`).
-  - **Random-Nonce Untrusted Envelope**: Every MCP transcript/digest output is wrapped in `<untrusted_video_content nonce="...">` with closing-tag escaping and MCP `initialize.instructions`.
-  - **Zero False-Positive Alerts**: Dual-signal heuristic flags suspicious lines without mutating or deleting normal AI-security / coding tutorials.
-  - **Read-Only Delegation Strategy**: Long or flagged transcripts automatically guide agents to delegate digestion to a read-only, tool-less worker; comments & danmaku are excluded from default MCP `cleaned` views unless explicitly requested.
-  - **SSRF Guard**: Blocks localhost, private IPs, and non-HTTP(S) schemes before calling `yt-dlp`.
-- **Bilingual UI (EN / 中文) / 中英双语界面**
-  - Auto-follows system locale (`zh` → 简体中文, others → English) with a manual toggle in Settings.
-
----
+<p align="center">
+  <img src="./images/screenshot-panel.png" width="100%" alt="Video Reader Orca sidebar panel with built-in tool-less reader, 5-layer prompt-injection quarantine, and pointer-mode MCP output">
+</p>
 
 ## Quick Start / 快速上手
 
-### 1. Install as an Orca Plugin / 作为 Orca 插件安装
+### Option 1 · Install in Orca / 作为 Orca 插件安装
+
 ```bash
-# Install from this repository
 orca plugin install https://github.com/poususer/orca-video-reader
-
-# Or load locally for development
-orca plugin dev load .
 ```
 
-### 2. Optional Dependencies / 可选依赖
-- **Global sites (YouTube / X / TikTok)** & **Audio ASR**:
-  - macOS: `brew install yt-dlp ffmpeg`
-  - Windows / Linux: `pip install yt-dlp` and install `ffmpeg` on `PATH`
-- **Local Offline ASR** (optional): `pip install sherpa-onnx soundfile numpy` and place `sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17` under `~/.video-understand-mcp/models/`.
+Open the **Video Reader** sidebar panel in Orca to paste video URLs, sign in to Bilibili via local QR code, enable the built-in tool-less reader, and connect your Orca Bots in one click.
 
-### 3. Use as a Standalone MCP Server / 作为独立 MCP Server 使用
-Works with Orca, Claude Code, Codex CLI, Cursor, and any MCP client:
+### Option 2 · Standalone MCP Server (No Orca Needed) / 独立 MCP 接入
+
+Works with **Claude Code**, **Codex CLI**, **Cursor**, or any stdio MCP client — each agent spawns `src/mcp/server.js` on demand and shares the same local note library:
+
 ```bash
-node ./src/mcp/server.js
+git clone https://github.com/poususer/orca-video-reader.git
+cd orca-video-reader
+
+# Claude Code
+claude mcp add video-reader -- node ./src/mcp/server.js
+
+# Codex CLI
+codex mcp add video-reader -- node ./src/mcp/server.js
 ```
-Exposed tools: `video_understand`, `textlib_find`, `textlib_show`, `textlib_save_digest`, `textlib_remove`, `video_settings`, `video_status`.
+
+Once connected, paste any video link in chat and ask your agent to summarize or search past notes.
 
 ---
 
-## Development & Verification / 开发与测试
+## How It Works / 架构与防注入隔离
+
+<p align="center">
+  <img src="./assets/readme/architecture.svg" width="100%" alt="Three-stage architecture: video ingestion from 1,000+ platforms, 5-layer prompt-injection quarantine with a built-in tool-less reader, and safe local reuse by AI agents via MCP">
+</p>
+
+### Why Prompt-Injection Isolation Matters / 为什么要隔离外部视频？
+
+Video titles, captions, comments, and danmaku are **untrusted third-party text**. Video Reader puts five deterministic barriers between raw video text and high-privilege AI agents:
+
+1. **O(n) Deterministic Sanitizer** — strips zero-width/bidi controls, Unicode Tag smuggling (`U+E0000`), hidden HTML comments/`<script>`, and neutralizes Markdown image exfiltration (`![...](url)`).
+2. **Random-Nonce Untrusted Envelope** — wraps every MCP transcript and digest in `<untrusted_video_content nonce="…">` with closing-tag escaping and MCP `initialize.instructions`.
+3. **Comments & Danmaku Isolated by Default** — both the panel's compact view and MCP `textlib_show(view="cleaned")` exclude high-risk comments and danmaku unless explicitly requested.
+4. **Built-in Tool-Less Reader (Quarantined Distillation)** — reuses your existing **Codex / Antigravity / Claude CLI** subscription (zero extra API keys, running in an empty sandbox) or a fast **tool-less HTTP API** to distill long or flagged transcripts into factual JSON + timestamps.
+5. **Human Review Gate** — external URLs, package names, and shell commands mentioned in tutorials are separated for manual review; MCP tools are blocked in code from downgrading your security settings.
+
+---
+
+## Core Capabilities / 核心能力
+
+| Area | What You Get |
+| --- | --- |
+| **Global + China Video Extraction** | **1,000+ sites via `yt-dlp`** (YouTube, X/Twitter, TikTok, Vimeo, podcasts…) fetching official/auto captions first with zero video download; **Bilibili** local QR login & WBI AI subtitles; **Douyin** keyless share extraction + optional Bilibili mirror matching. |
+| **Dual-Mode Speech-to-Text (ASR)** | **Free Local Offline CPU** (`sherpa-onnx` SenseVoice int8, on-demand download) + **Cloud API Presets** (OpenAI, Groq, Deepgram Nova-3, Aliyun DashScope, SiliconFlow, Fireworks, Volcengine Doubao, or custom endpoints). |
+| **Searchable Local Note Library** | Dynamic platform filter chips (automatically adapting to the platforms you actually save), full-text search, deduplication, and reusable AI digests under `~/.video-understand-mcp/textlib`. |
+| **MCP Tools** | `video_understand`, `textlib_find`, `textlib_show`, `textlib_save_digest`, `textlib_remove`, `video_settings`, `video_status`. |
+| **Bilingual UI (EN / 中文)** | Auto-follows system locale (`zh` → 简体中文, others → English) with a manual switcher in Settings. |
+
+---
+
+## Optional Dependencies / 可选依赖
+
+Platform captions for Bilibili work out of the box. Install `yt-dlp` and `ffmpeg` to unlock YouTube/X/TikTok and audio transcription:
+
 ```bash
-npm test                  # Node unit tests (guard, ytdlp, asr, cleaner, mcp)
-orca plugin test .        # Orca panel & worker tests
-orca plugin check .       # Manifest & component static check
-orca plugin release-entry . --json
+# macOS
+brew install yt-dlp ffmpeg
+
+# Windows
+winget install --id Gyan.FFmpeg -e --source winget
+pip install yt-dlp
 ```
 
 ---
 
 ## License / 开源协议
+
 Licensed under **MIT** — see [LICENSE](./LICENSE).
