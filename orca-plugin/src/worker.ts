@@ -171,7 +171,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         ? view
         : digest
           ? 'digest'
-          : 'cleaned'
+          : 'raw'
 
     const activeContent =
       activeView === 'digest' ? digestContent : activeView === 'raw' ? rawContent : cleanedContent

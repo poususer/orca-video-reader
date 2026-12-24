@@ -758,6 +758,11 @@ export default function Panel() {
                     value={preview.view}
                     onChange={(v) => switchPreviewView(v as PreviewView)}
                   >
+                    <Tab value="raw" label={m.viewRaw}>
+                      <Box paddingY="sm">
+                        <CodeView code={preview.rawContent} language="markdown" wrap />
+                      </Box>
+                    </Tab>
                     <Tab value="cleaned" label={m.viewCleaned}>
                       <Box paddingY="sm">
                         <Box padding="md" radius="md" border background="card" maxHeight={460} scroll="y">
@@ -778,11 +783,6 @@ export default function Panel() {
                             description={m.noDigestDesc}
                           />
                         )}
-                      </Box>
-                    </Tab>
-                    <Tab value="raw" label={m.viewRaw}>
-                      <Box paddingY="sm">
-                        <CodeView code={preview.rawContent} language="markdown" wrap />
                       </Box>
                     </Tab>
                   </Tabs>
