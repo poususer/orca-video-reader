@@ -42,6 +42,7 @@ function makeHost(removed: string[] = []) {
         itemCount: items.length,
         bridgeFallbackUrl: '',
         settings: {
+          uiLanguage: 'zh',
           readMode: 'auto',
           workerThresholdChars: 5000,
           douyinMatchBilibili: true,

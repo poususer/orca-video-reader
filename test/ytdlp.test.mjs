@@ -9,11 +9,19 @@ import {
   pickSubtitleLang,
 } from "../src/runtime/ytdlp.js";
 
-test("assertSafePublicHttpUrl blocks localhost, private IPs, and non-http schemes", async () => {
-  await assert.rejects(() => assertSafePublicHttpUrl("http://127.0.0.1:8080/a"), /SSRF|内网|私有/);
-  await assert.rejects(() => assertSafePublicHttpUrl("http://localhost:3000/v"), /SSRF|内网|本地/);
-  await assert.rejects(() => assertSafePublicHttpUrl("http://169.254.169.254/latest/meta-data"), /SSRF|内网|私有/);
-  await assert.rejects(() => assertSafePublicHttpUrl("file:///etc/passwd"), /http/);
+test("assertSafePublicHttpUrl blocks localhost (with trailing dot), private IPs, and non-http schemes even under proxy", async () => {
+  const prevProxy = process.env.HTTPS_PROXY;
+  process.env.HTTPS_PROXY = "http://127.0.0.1:7897";
+  try {
+    await assert.rejects(() => assertSafePublicHttpUrl("http://127.0.0.1:8080/a"), /SSRF|内网|私有/);
+    await assert.rejects(() => assertSafePublicHttpUrl("http://localhost:3000/v"), /SSRF|内网|本地/);
+    await assert.rejects(() => assertSafePublicHttpUrl("http://localhost./a"), /SSRF|内网|本地/);
+    await assert.rejects(() => assertSafePublicHttpUrl("http://169.254.169.254/latest/meta-data"), /SSRF|内网|私有/);
+    await assert.rejects(() => assertSafePublicHttpUrl("file:///etc/passwd"), /http/);
+  } finally {
+    if (prevProxy === undefined) delete process.env.HTTPS_PROXY;
+    else process.env.HTTPS_PROXY = prevProxy;
+  }
 });
 
 test("detectGenericPlatform identifies YouTube, X, TikTok, and generic sites", () => {

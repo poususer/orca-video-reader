@@ -1,3 +1,4 @@
+import dns from "node:dns/promises";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -171,6 +172,15 @@ export function pickSubtitleLang(info) {
   return null;
 }
 
+function isClashFakeIp(ip) {
+  const s = String(ip || "").replace(/^::ffff:/i, "");
+  const m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(s);
+  if (!m) return false;
+  const a = Number(m[1]);
+  const b = Number(m[2]);
+  return a === 198 && (b === 18 || b === 19);
+}
+
 export async function assertSafePublicHttpUrl(rawUrl) {
   let u;
   try {
@@ -181,7 +191,7 @@ export async function assertSafePublicHttpUrl(rawUrl) {
   if (u.protocol !== "http:" && u.protocol !== "https:") {
     throw new Error("无效的视频链接：仅支持 http/https 网络地址");
   }
-  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
   if (
     !host ||
     host === "localhost" ||
@@ -190,7 +200,7 @@ export async function assertSafePublicHttpUrl(rawUrl) {
     host.endsWith(".internal") ||
     host === "metadata.google.internal"
   ) {
-    throw new Error(`为防止内网 SSRF，已拒绝访问本地或内网地址：${host}`);
+    throw new Error(`为防止内网 SSRF，已拒绝访问本地或内网地址：${host || u.hostname}`);
   }
   if (net.isIP(host) && isPrivateIp(host)) {
     throw new Error(`为防止内网 SSRF，已拒绝访问私有 IP 地址：${host}`);
@@ -198,6 +208,20 @@ export async function assertSafePublicHttpUrl(rawUrl) {
   const hasProxy = Boolean(process.env.HTTPS_PROXY || process.env.HTTP_PROXY || process.env.https_proxy || process.env.http_proxy);
   if (!hasProxy) {
     await assertPublicUrl(u.toString());
+  } else if (!net.isIP(host)) {
+    // Under proxy (e.g. Clash Fake-IP 198.18.0.0/15), still resolve DNS to block private/loopback rebinding like localtest.me -> 127.0.0.1
+    try {
+      const records = await dns.lookup(host, { all: true, verbatim: true });
+      for (const rec of records || []) {
+        const ip = rec?.address || "";
+        if (ip && isPrivateIp(ip) && !isClashFakeIp(ip)) {
+          throw new Error(`为防止内网 SSRF，域名 ${host} 解析到了私有/环回地址：${ip}`);
+        }
+      }
+    } catch (e) {
+      if (/SSRF/.test(e?.message || "")) throw e;
+      // If local DNS cannot resolve an external host that only the proxy can reach, allow proxy to handle it
+    }
   }
   return u.toString();
 }
