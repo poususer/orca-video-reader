@@ -5,6 +5,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import QRCode from 'qrcode'
 import { createStandaloneRuntime } from '../../src/runtime/standalone-ctx.js'
 import { clearBiliSession, createBiliQrLogin, pollBiliQrLogin } from '../../src/runtime/bili-auth.js'
+import { buildMcpConfigInfo, installLocalAsr, listOrcaBots, registerMcpToAllBots, registerMcpToOrcaBot } from '../../src/runtime/setup.js'
 import { sanitizeUntrusted, scanInjection } from '../../src/core/guard.js'
 import type { LibraryItemSummary, StatusOutput } from './protocol'
 
@@ -50,10 +51,17 @@ function mapSummary(raw: Record<string, any>, hasDigest: boolean): LibraryItemSu
 }
 
 export default function activate(orca: OrcaWorkerApi): void {
+  let asrInstallState: { status: 'idle' | 'running' | 'done' | 'error'; message: string } = {
+    status: 'idle',
+    message: ''
+  }
+
   orca.panels.handle('status.get', async (): Promise<StatusOutput> => {
     const rt = getRuntime()
     const st = rt.status()
     const count = Number(st.engine?.textlib?.items ?? 0)
+    const mcpInfo = buildMcpConfigInfo(PLUGIN_ROOT)
+    const bots = await listOrcaBots()
     return {
       hasBiliCookie: Boolean(st.hasBiliCookie),
       biliUname: String(st.biliAccount?.uname || ''),
@@ -62,9 +70,11 @@ export default function activate(orca: OrcaWorkerApi): void {
       ytDlpReady: Boolean(st.ytDlp),
       asrLocalReady: Boolean(st.asr?.localReady),
       asrCloudReady: Boolean(st.asr?.cloudReady),
+      asrInstallState,
       textlibRoot: String(st.textlibRoot || ''),
       itemCount: count,
       bridgeFallbackUrl: String(st.bridgeFallbackUrl || ''),
+      mcp: { ...mcpInfo, bots },
       settings: st.settings as StatusOutput['settings']
     }
   })
@@ -167,7 +177,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         ? view
         : digest
           ? 'digest'
-          : 'cleaned'
+          : 'raw'
 
     const activeContent =
       activeView === 'digest' ? digestContent : activeView === 'raw' ? rawContent : cleanedContent
@@ -245,5 +255,39 @@ export default function activate(orca: OrcaWorkerApi): void {
     clearBiliSession(rt.sessionPath)
     orca.panels.post('auth.changed', { loggedIn: false, uname: '' })
     return { ok: true, message: '已清除本机保存的 B 站登录态' }
+  })
+
+  orca.panels.handle('mcp.registerBot', async ({ botName }) => {
+    return registerMcpToOrcaBot(String(botName || '').trim(), PLUGIN_ROOT)
+  })
+
+  orca.panels.handle('mcp.registerAllBots', async ({ botNames }) => {
+    return registerMcpToAllBots(Array.isArray(botNames) ? botNames : [], PLUGIN_ROOT)
+  })
+
+  orca.panels.handle('asr.installLocal', async () => {
+    if (asrInstallState.status === 'running') {
+      return { ok: true, status: 'running' as const, message: asrInstallState.message || '正在后台安装本机离线模型…' }
+    }
+    const rt = getRuntime()
+    const st = rt.status()
+    asrInstallState = { status: 'running', message: '已在后台启动安装（约 1–3 分钟），完成后将自动刷新状态' }
+    void installLocalAsr({ dataRoot: st.dataRoot })
+      .then((res) => {
+        if (res.ok) {
+          cachedRuntime = null
+          asrInstallState = { status: 'done', message: String(res.message || '本机离线语音模型已就绪') }
+        } else {
+          asrInstallState = { status: 'error', message: String(res.message || '安装失败') }
+        }
+        const nextRt = getRuntime()
+        const nextCount = Number(nextRt.status().engine?.textlib?.items ?? 0)
+        orca.panels.post('library.changed', { itemCount: nextCount })
+      })
+      .catch((e: any) => {
+        asrInstallState = { status: 'error', message: e?.message || '安装过程异常中止' }
+        orca.panels.post('library.changed', { itemCount: Number(st.engine?.textlib?.items ?? 0) })
+      })
+    return { ok: true, status: 'running' as const, message: asrInstallState.message }
   })
 }

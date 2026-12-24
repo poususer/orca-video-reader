@@ -224,3 +224,65 @@ test('i18n: renders English UI when uiLanguage is set to en', async () => {
   assert.deepEqual(view.warnings, [])
   await view.unmount()
 })
+
+test('settings tab: supports one-click MCP bot registration and on-demand offline ASR install', async () => {
+  let registeredBot = ''
+  let installCalled = false
+  const host = mockHost({
+    requests: {
+      'status.get': () => ({
+        hasBiliCookie: false,
+        biliUname: '',
+        biliMid: '',
+        ffmpegReady: true,
+        ytDlpReady: true,
+        asrLocalReady: false,
+        asrCloudReady: false,
+        textlibRoot: '/tmp/textlib',
+        itemCount: 0,
+        bridgeFallbackUrl: '',
+        mcp: {
+          serverPath: '/opt/vr/src/mcp/server.js',
+          command: 'node /opt/vr/src/mcp/server.js',
+          orcaCliCommand: 'orca bot tools add "node /opt/vr/src/mcp/server.js" --name video-reader',
+          mcpJson: '{"mcpServers":{"video-reader":{"command":"node"}}}',
+          bots: [{ id: 'b1', name: '梅丽', agent: 'antigravity', connected: false }]
+        },
+        settings: {
+          uiLanguage: 'zh',
+          readMode: 'auto',
+          workerThresholdChars: 5000,
+          douyinMatchBilibili: true,
+          fetchComments: false,
+          fetchDanmaku: false,
+          asrMode: 'auto',
+          asrApiBase: 'https://api.siliconflow.cn/v1',
+          asrModel: 'FunAudioLLM/SenseVoiceSmall',
+          hasAsrApiKey: false
+        }
+      }),
+      'library.list': () => ({ items: [] }),
+      'mcp.registerBot': ({ botName }) => {
+        registeredBot = botName
+        return { ok: true, message: `已接入 ${botName}` }
+      },
+      'asr.installLocal': () => {
+        installCalled = true
+        return { ok: true, message: '模型已就绪' }
+      }
+    }
+  })
+  const homeView = await mount(panel, { host, persisted: { plugin: { tab: 'fetch' } } })
+  await homeView.press({ type: 'Button', text: '接入' })
+  assert.equal(registeredBot, '梅丽')
+  assert.deepEqual(homeView.errors, [])
+  assert.deepEqual(homeView.warnings, [])
+  await homeView.unmount()
+
+  const settingsView = await mount(panel, { host, persisted: { plugin: { tab: 'auth' } } })
+  await settingsView.press({ type: 'Button', text: '按需下载离线模型（~240MB）' })
+  assert.equal(installCalled, true)
+  assert.deepEqual(settingsView.errors, [])
+  assert.deepEqual(settingsView.warnings, [])
+  await settingsView.unmount()
+})

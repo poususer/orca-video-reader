@@ -116,6 +116,10 @@ const asrModelAtom = atom('FunAudioLLM/SenseVoiceSmall')
 const asrApiKeyInputAtom = atom('')
 const hasAsrApiKeyAtom = atom(false)
 const settingsSavedTip = atom('')
+const mcpBusyBotAtom = atom<string | null>(null)
+const mcpTipAtom = atom<{ ok: boolean; text: string } | null>(null)
+const asrInstallingAtom = atom(false)
+const asrInstallTipAtom = atom<{ ok: boolean; text: string } | null>(null)
 
 const qrState = atom<{
   qrcodeKey: string
@@ -163,6 +167,14 @@ async function refreshAll(): Promise<void> {
   ])
   set(statusAtom, st)
   set(allItemsAtom, lib.items)
+  if (st?.asrInstallState) {
+    set(asrInstallingAtom, st.asrInstallState.status === 'running')
+    if (st.asrInstallState.status === 'done') {
+      set(asrInstallTipAtom, { ok: true, text: st.asrInstallState.message })
+    } else if (st.asrInstallState.status === 'error') {
+      set(asrInstallTipAtom, { ok: false, text: st.asrInstallState.message })
+    }
+  }
   if (st?.settings) {
     set(uiLangPrefAtom, (st.settings.uiLanguage as UiLanguagePref) || 'auto')
     set(readModeAtom, st.settings.readMode)
@@ -387,6 +399,51 @@ async function logoutBili(): Promise<void> {
   }
 }
 
+async function registerMcpBot(botName: string): Promise<void> {
+  const target = String(botName || '').trim()
+  if (!target) return
+  set(mcpBusyBotAtom, target)
+  set(mcpTipAtom, null)
+  try {
+    const res = await plugin.request('mcp.registerBot', { botName: target })
+    set(mcpTipAtom, { ok: res.ok, text: res.message })
+    if (res.ok) await refreshAll()
+  } finally {
+    set(mcpBusyBotAtom, null)
+  }
+}
+
+async function registerAllMcpBots(): Promise<void> {
+  const bots = read(statusAtom)?.mcp?.bots || []
+  const pending = bots.filter((b) => !b.connected).map((b) => b.name)
+  if (!pending.length) return
+  set(mcpBusyBotAtom, '__ALL__')
+  set(mcpTipAtom, null)
+  try {
+    const res = await plugin.request('mcp.registerAllBots', { botNames: pending })
+    set(mcpTipAtom, { ok: res.ok, text: res.message })
+    if (res.ok) await refreshAll()
+  } finally {
+    set(mcpBusyBotAtom, null)
+  }
+}
+
+async function installOfflineAsr(): Promise<void> {
+  set(asrInstallingAtom, true)
+  set(asrInstallTipAtom, null)
+  try {
+    const res = await plugin.request('asr.installLocal')
+    set(asrInstallTipAtom, { ok: res.ok, text: res.message })
+    if (res.status !== 'running') {
+      set(asrInstallingAtom, false)
+      if (res.ok) await refreshAll()
+    }
+  } catch (e: any) {
+    set(asrInstallingAtom, false)
+    set(asrInstallTipAtom, { ok: false, text: e?.message || '启动离线模型安装失败' })
+  }
+}
+
 export function setup(ctx: PanelContext): void {
   ctx.subscriptions.push(
     plugin.on('library.changed', () => {
@@ -573,7 +630,7 @@ export default function Panel() {
           value={tab}
           onChange={(v) => set(activeTab, v as TabId)}
         >
-          <Tab value="fetch" label={m.tabFetch} icon="download">
+          <Tab value="fetch" label={m.tabFetch} icon="blocks">
             <Box paddingY="sm">
               <Stack gap="md">
                 <Box padding="md" radius="lg" border background="card">
@@ -684,6 +741,117 @@ export default function Panel() {
                     </Callout>
                   )
                 ) : null}
+
+                <Box padding="md" radius="lg" border background="card">
+                  <Stack gap="sm">
+                    <Stack gap="none">
+                      <Heading level={3}>{m.readStrategyTitle}</Heading>
+                      <Text size="xs" muted>
+                        {m.readStrategyDesc}
+                      </Text>
+                    </Stack>
+                    <Select
+                      label={m.readModeLabel}
+                      value={read(readModeAtom)}
+                      options={[
+                        { value: 'auto', label: lang === 'en' ? 'Auto (delegate long/flagged text to read-only worker)' : '自动分流（超阈值或高风险由只读助手提纯复用）' },
+                        { value: 'direct', label: lang === 'en' ? 'Always read compact text directly' : '始终由主 Bot 直接阅读精简语料' },
+                        { value: 'worker', label: lang === 'en' ? 'Max Isolation · always digest via read-only worker first' : '最高安全隔离 · 始终先由只读助手提纯再阅读' }
+                      ]}
+                      onChange={(v) => {
+                        const mode = v as 'auto' | 'direct' | 'worker'
+                        set(readModeAtom, mode)
+                        void saveReadSettings({ readMode: mode })
+                      }}
+                    />
+                    <Input
+                      label={m.thresholdLabel}
+                      placeholder="5000"
+                      value={read(thresholdInputAtom)}
+                      onChange={(v) => set(thresholdInputAtom, v)}
+                      onSubmit={() => void saveReadSettings()}
+                    />
+                  </Stack>
+                </Box>
+
+                <Box padding="md" radius="lg" border background="card">
+                  <Stack gap="sm">
+                    <Row justify="between" align="center" wrap>
+                      <Stack gap="none">
+                        <Heading level={3}>{m.mcpTitle}</Heading>
+                        <Text size="xs" muted>
+                          {m.mcpDesc}
+                        </Text>
+                      </Stack>
+                      {st?.mcp?.bots && st.mcp.bots.some((b) => !b.connected) ? (
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          disabled={read(mcpBusyBotAtom) !== null}
+                          onPress={() => void registerAllMcpBots()}
+                        >
+                          {read(mcpBusyBotAtom) === '__ALL__' ? m.mcpBtnRegistering : m.mcpBtnRegisterAll}
+                        </Button>
+                      ) : null}
+                    </Row>
+                    {st?.mcp?.bots && st.mcp.bots.length > 0 ? (
+                      <Stack gap="xs">
+                        {st.mcp.bots.map((b) => (
+                          <Row key={b.id} justify="between" align="center">
+                            <Text size="sm">
+                              {b.agent ? `${b.name} (${b.agent})` : b.name}
+                            </Text>
+                            {b.connected ? (
+                              <Badge tone="success">{m.mcpBtnConnected}</Badge>
+                            ) : (
+                              <Button
+                                size="xs"
+                                variant="outline"
+                                icon="link"
+                                disabled={read(mcpBusyBotAtom) !== null}
+                                onPress={() => void registerMcpBot(b.name)}
+                              >
+                                {read(mcpBusyBotAtom) === b.name ? m.mcpBtnRegistering : m.mcpBtnRegister}
+                              </Button>
+                            )}
+                          </Row>
+                        ))}
+                        {read(mcpTipAtom) ? (
+                          <Callout tone={read(mcpTipAtom)?.ok ? 'success' : 'danger'}>
+                            <Text size="xs">{read(mcpTipAtom)?.text}</Text>
+                          </Callout>
+                        ) : null}
+                      </Stack>
+                    ) : st?.mcp?.orcaCliCommand ? (
+                      <Stack gap="xs">
+                        <Text size="xs" muted>
+                          {m.mcpNoBotsHint}
+                        </Text>
+                        <Code block>{st.mcp.orcaCliCommand}</Code>
+                      </Stack>
+                    ) : null}
+                    {st?.mcp?.mcpJson ? (
+                      <Collapsible title={m.mcpOtherAgents} defaultOpen={false}>
+                        <Stack gap="xs">
+                          {st.mcp.claudeCliCommand ? (
+                            <>
+                              <Text size="xs" muted>{m.mcpClaudeHint}</Text>
+                              <Code block>{st.mcp.claudeCliCommand}</Code>
+                            </>
+                          ) : null}
+                          {st.mcp.codexCliCommand ? (
+                            <>
+                              <Text size="xs" muted>{m.mcpCodexHint}</Text>
+                              <Code block>{st.mcp.codexCliCommand}</Code>
+                            </>
+                          ) : null}
+                          <Text size="xs" muted>{m.mcpCursorHint}</Text>
+                          <Code block>{st.mcp.mcpJson}</Code>
+                        </Stack>
+                      </Collapsible>
+                    ) : null}
+                  </Stack>
+                </Box>
               </Stack>
             </Box>
           </Tab>
@@ -725,15 +893,22 @@ export default function Panel() {
                     value={preview.view}
                     onChange={(v) => switchPreviewView(v as PreviewView)}
                   >
+                    <Tab value="raw" label={m.viewRaw}>
+                      <Box paddingY="sm">
+                        <CodeView code={preview.rawContent} language="markdown" wrap />
+                      </Box>
+                    </Tab>
                     <Tab value="cleaned" label={m.viewCleaned}>
                       <Box paddingY="sm">
-                        <Markdown content={preview.cleanedContent} />
+                        <Box padding="md" radius="md" border background="card" maxHeight={460} scroll="y">
+                          <Markdown content={preview.cleanedContent} />
+                        </Box>
                       </Box>
                     </Tab>
                     <Tab value="digest" label={preview.hasDigest ? m.viewDigestDone : m.viewDigest}>
                       <Box paddingY="sm">
                         {preview.hasDigest && preview.digestContent ? (
-                          <Box padding="md" radius="md" border="accent" background="accent">
+                          <Box padding="md" radius="md" border="accent" background="accent" maxHeight={460} scroll="y">
                             <Markdown content={preview.digestContent} />
                           </Box>
                         ) : (
@@ -743,11 +918,6 @@ export default function Panel() {
                             description={m.noDigestDesc}
                           />
                         )}
-                      </Box>
-                    </Tab>
-                    <Tab value="raw" label={m.viewRaw}>
-                      <Box paddingY="sm">
-                        <CodeView code={preview.rawContent} language="markdown" wrap />
                       </Box>
                     </Tab>
                   </Tabs>
@@ -819,6 +989,26 @@ export default function Panel() {
           <Tab value="auth" label={m.tabSettings} icon="settings">
             <Box paddingY="sm">
               <Stack gap="md">
+                <Box padding="md" radius="lg" border background="card">
+                  <Stack gap="sm">
+                    <Heading level={3}>{m.generalTitle}</Heading>
+                    <Select
+                      label={m.langLabel}
+                      value={read(uiLangPrefAtom)}
+                      options={[
+                        { value: 'auto', label: 'Auto (Follow system locale)' },
+                        { value: 'en', label: 'English' },
+                        { value: 'zh', label: '简体中文' }
+                      ]}
+                      onChange={(v) => {
+                        const nextLang = v as UiLanguagePref
+                        set(uiLangPrefAtom, nextLang)
+                        void saveReadSettings({ uiLanguage: nextLang })
+                      }}
+                    />
+                  </Stack>
+                </Box>
+
                 {lang === 'zh' ? (
                   biliAccountCard
                 ) : (
@@ -835,42 +1025,6 @@ export default function Panel() {
                         {m.readAsrDesc}
                       </Text>
                     </Stack>
-                    <Select
-                      label={m.langLabel}
-                      value={read(uiLangPrefAtom)}
-                      options={[
-                        { value: 'auto', label: 'Auto (Follow system locale)' },
-                        { value: 'en', label: 'English' },
-                        { value: 'zh', label: '简体中文' }
-                      ]}
-                      onChange={(v) => {
-                        const nextLang = v as UiLanguagePref
-                        set(uiLangPrefAtom, nextLang)
-                        void saveReadSettings({ uiLanguage: nextLang })
-                      }}
-                    />
-                    <Select
-                      label={m.readModeLabel}
-                      value={read(readModeAtom)}
-                      options={[
-                        { value: 'auto', label: lang === 'en' ? 'Auto (delegate long text to read-only worker)' : '自动分流（超过阈值由低成本助手提纯复用）' },
-                        { value: 'direct', label: lang === 'en' ? 'Always read cleaned text directly' : '始终由主 Bot 直接阅读清洗后正文' },
-                        { value: 'worker', label: lang === 'en' ? 'Always delegate digest first' : '始终先提纯要点再复用' }
-                      ]}
-                      onChange={(v) => {
-                        const mode = v as 'auto' | 'direct' | 'worker'
-                        set(readModeAtom, mode)
-                        void saveReadSettings({ readMode: mode })
-                      }}
-                    />
-                    <Input
-                      label={m.thresholdLabel}
-                      placeholder="5000"
-                      value={read(thresholdInputAtom)}
-                      onChange={(v) => set(thresholdInputAtom, v)}
-                      onSubmit={() => void saveReadSettings()}
-                    />
-                    <Separator />
                     <Select
                       label={m.asrModeLabel}
                       value={read(asrModeAtom)}
@@ -970,6 +1124,30 @@ export default function Panel() {
                         {st?.asrLocalReady ? m.badgeReady : m.badgeMissing}
                       </Badge>
                     </Row>
+                    {!st?.asrLocalReady ? (
+                      <Stack gap="xs">
+                        <Text size="xs" muted>
+                          {m.asrInstallNote}
+                        </Text>
+                        <Row>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            icon="download"
+                            disabled={read(asrInstallingAtom)}
+                            onPress={() => void installOfflineAsr()}
+                          >
+                            {read(asrInstallingAtom) ? m.asrInstalling : m.asrInstallBtn}
+                          </Button>
+                        </Row>
+                        {read(asrInstallingAtom) ? <Spinner label={m.asrInstalling} /> : null}
+                        {read(asrInstallTipAtom) ? (
+                          <Callout tone={read(asrInstallTipAtom)?.ok ? 'success' : 'danger'}>
+                            <Text size="xs">{read(asrInstallTipAtom)?.text}</Text>
+                          </Callout>
+                        ) : null}
+                      </Stack>
+                    ) : null}
                     <Separator />
                     <Row justify="between" align="center">
                       <Text size="sm" muted>

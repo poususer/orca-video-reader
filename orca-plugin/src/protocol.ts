@@ -26,6 +26,28 @@ export interface ReadSettings {
   asrApiKey?: string
 }
 
+export interface OrcaBotSummary {
+  id: string
+  name: string
+  agent: string
+  connected?: boolean
+}
+
+export interface McpSetupInfo {
+  serverPath: string
+  command: string
+  orcaCliCommand: string
+  claudeCliCommand?: string
+  codexCliCommand?: string
+  mcpJson: string
+  bots: OrcaBotSummary[]
+}
+
+export interface AsrInstallState {
+  status: 'idle' | 'running' | 'done' | 'error'
+  message: string
+}
+
 export interface StatusOutput {
   hasBiliCookie: boolean
   biliUname: string
@@ -34,9 +56,11 @@ export interface StatusOutput {
   ytDlpReady: boolean
   asrLocalReady: boolean
   asrCloudReady: boolean
+  asrInstallState?: AsrInstallState
   textlibRoot: string
   itemCount: number
   bridgeFallbackUrl: string
+  mcp?: McpSetupInfo
   settings: ReadSettings
 }
 
@@ -117,6 +141,9 @@ declare module 'orca' {
     'bili.qrStart': { output: QrStartOutput }
     'bili.qrPoll': { input: { qrcodeKey: string }; output: QrPollOutput }
     'bili.logout': { output: { ok: boolean; message: string } }
+    'mcp.registerBot': { input: { botName: string }; output: { ok: boolean; message: string } }
+    'mcp.registerAllBots': { input: { botNames: string[] }; output: { ok: boolean; message: string } }
+    'asr.installLocal': { output: { ok: boolean; status?: 'running' | 'done' | 'error'; message: string } }
   }
   interface PluginPanelEvents {
     'library.changed': { itemCount: number }
