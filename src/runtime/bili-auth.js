@@ -1,9 +1,33 @@
+import dns from "node:dns";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+try {
+  dns.setDefaultResultOrder("ipv4first");
+} catch {
+  // ignore on runtimes without setDefaultResultOrder
+}
+
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+async function fetchBiliJson(url, headers = {}, retries = 2) {
+  let lastErr;
+  for (let i = 0; i < retries; i++) {
+    try {
+      const res = await fetch(url, {
+        headers: { "User-Agent": UA, ...headers },
+        signal: AbortSignal.timeout(8000),
+      });
+      const data = await res.json();
+      return { res, data };
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw lastErr;
+}
 
 export function defaultBiliSessionPath(dataRoot = "") {
   const base = dataRoot || process.env.VIDEO_UNDERSTAND_DATA_DIR || path.join(os.homedir(), ".video-understand-mcp");
@@ -71,11 +95,9 @@ export async function fetchBiliAccountInfo(cookie) {
 }
 
 export async function createBiliQrLogin() {
-  const res = await fetch("https://passport.bilibili.com/x/passport-login/web/qrcode/generate", {
-    headers: { "User-Agent": UA, Referer: "https://passport.bilibili.com/" },
-    signal: AbortSignal.timeout(10000),
+  const { data: j } = await fetchBiliJson("https://passport.bilibili.com/x/passport-login/web/qrcode/generate", {
+    Referer: "https://passport.bilibili.com/",
   });
-  const j = await res.json();
   if (j?.code !== 0 || !j?.data?.url || !j?.data?.qrcode_key) {
     throw new Error(j?.message || "获取 B 站登录二维码失败");
   }
@@ -113,11 +135,7 @@ function extractCookieHeader(res, fallbackUrl = "") {
 
 export async function pollBiliQrLogin(qrcodeKey, sessionPath = defaultBiliSessionPath()) {
   const url = `https://passport.bilibili.com/x/passport-login/web/qrcode/poll?qrcode_key=${encodeURIComponent(qrcodeKey)}`;
-  const res = await fetch(url, {
-    headers: { "User-Agent": UA, Referer: "https://passport.bilibili.com/" },
-    signal: AbortSignal.timeout(10000),
-  });
-  const j = await res.json();
+  const { res, data: j } = await fetchBiliJson(url, { Referer: "https://passport.bilibili.com/" });
   const d = j?.data || {};
   const code = Number(d.code);
 
