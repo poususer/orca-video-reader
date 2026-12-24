@@ -1128,7 +1128,7 @@ export default function Panel() {
                       }}
                     />
                     {read(readerModeAtom) !== 'off' ? (
-                      <Stack gap="xs">
+                      <Stack gap="sm">
                         {read(readerModeAtom) === 'http' ? (
                           <>
                             <Select
@@ -1170,36 +1170,42 @@ export default function Panel() {
                             />
                           </>
                         ) : null}
-                        <Row justify="between" align="center" wrap>
-                          <Button
-                            size="xs"
-                            variant="outline"
-                            icon="refresh"
-                            disabled={read(readerModelsBusyAtom)}
-                            onPress={() => fetchReaderModels()}
-                          >
-                            {read(readerModelsBusyAtom) ? m.btnFetchingModels : m.btnFetchModels}
-                          </Button>
-                          {read(readerModelsTipAtom) ? (
-                            <Text size="xs" muted>{read(readerModelsTipAtom)}</Text>
-                          ) : null}
-                        </Row>
-                        <Select
-                          label={m.readerModelLabel}
-                          value={read(readerModelAtom) || READER_MODEL_AUTO}
-                          options={[
-                            { value: READER_MODEL_AUTO, label: m.readerModelAuto },
-                            ...Array.from(new Set([read(readerModelAtom), ...read(readerModelsAtom)].filter(Boolean))).map((id) => ({
-                              value: id,
-                              label: id
-                            }))
-                          ]}
-                          onChange={(v) => {
-                            const next = v === READER_MODEL_AUTO ? '' : v
-                            set(readerModelAtom, next)
-                            void saveReadSettings({ readerModel: next })
-                          }}
-                        />
+                        <Stack gap="xs">
+                          <Row justify="between" align="center" gap="xs">
+                            <Text size="sm" weight="medium">{m.readerModelLabel}</Text>
+                            <Row gap="xs" align="center">
+                              {read(readerModelsTipAtom) ? (
+                                <Text size="xs" muted>{read(readerModelsTipAtom)}</Text>
+                              ) : null}
+                              <Button
+                                size="xs"
+                                variant="ghost"
+                                icon="refresh"
+                                disabled={read(readerModelsBusyAtom)}
+                                onPress={() => fetchReaderModels()}
+                              >
+                                {read(readerModelsBusyAtom) ? m.btnFetchingModels : m.btnFetchModels}
+                              </Button>
+                            </Row>
+                          </Row>
+                          <Select
+                            label={m.readerModelLabel}
+                            labelHidden
+                            value={read(readerModelAtom) || READER_MODEL_AUTO}
+                            options={[
+                              { value: READER_MODEL_AUTO, label: m.readerModelAuto },
+                              ...Array.from(new Set([read(readerModelAtom), ...read(readerModelsAtom)].filter(Boolean))).map((id) => ({
+                                value: id,
+                                label: id
+                              }))
+                            ]}
+                            onChange={(v) => {
+                              const next = v === READER_MODEL_AUTO ? '' : v
+                              set(readerModelAtom, next)
+                              void saveReadSettings({ readerModel: next })
+                            }}
+                          />
+                        </Stack>
                         {read(readerModeAtom) === 'http' ? (
                           <Row justify="between" align="center">
                             <Button size="sm" variant="outline" icon="check" onPress={() => void saveReadSettings()}>
@@ -1571,42 +1577,48 @@ export default function Panel() {
                       value={read(asrApiBaseAtom)}
                       onChange={(v) => set(asrApiBaseAtom, v)}
                     />
-                    <Row justify="between" align="center" wrap>
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        icon="refresh"
-                        disabled={read(asrModelsBusyAtom)}
-                        onPress={() => fetchAsrModels()}
-                      >
-                        {read(asrModelsBusyAtom) ? m.btnFetchingModels : m.btnFetchModels}
-                      </Button>
-                      {read(asrModelsTipAtom) ? (
-                        <Text size="xs" muted>{read(asrModelsTipAtom)}</Text>
-                      ) : null}
-                    </Row>
-                    {(() => {
-                      const activeAsrPreset = ASR_PRESETS.find((p) => p.id === detectAsrPreset(read(asrApiBaseAtom)))
-                      const asrModelChoices = Array.from(
-                        new Set([
-                          read(asrModelAtom),
-                          ...(activeAsrPreset?.models || []),
-                          ...read(asrModelsAtom)
-                        ].filter(Boolean))
-                      )
-                      const selectedAsrModel = read(asrModelAtom) || asrModelChoices[0] || 'FunAudioLLM/SenseVoiceSmall'
-                      return (
-                        <Select
-                          label={m.asrModelLabel}
-                          value={selectedAsrModel}
-                          options={asrModelChoices.map((id) => ({ value: id, label: id }))}
-                          onChange={(v) => {
-                            set(asrModelAtom, v)
-                            void saveReadSettings({ asrModel: v })
-                          }}
-                        />
-                      )
-                    })()}
+                    <Stack gap="xs">
+                      <Row justify="between" align="center" gap="xs">
+                        <Text size="sm" weight="medium">{m.asrModelLabel}</Text>
+                        <Row gap="xs" align="center">
+                          {read(asrModelsTipAtom) ? (
+                            <Text size="xs" muted>{read(asrModelsTipAtom)}</Text>
+                          ) : null}
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            icon="refresh"
+                            disabled={read(asrModelsBusyAtom)}
+                            onPress={() => fetchAsrModels()}
+                          >
+                            {read(asrModelsBusyAtom) ? m.btnFetchingModels : m.btnFetchModels}
+                          </Button>
+                        </Row>
+                      </Row>
+                      {(() => {
+                        const activeAsrPreset = ASR_PRESETS.find((p) => p.id === detectAsrPreset(read(asrApiBaseAtom)))
+                        const asrModelChoices = Array.from(
+                          new Set([
+                            read(asrModelAtom),
+                            ...(activeAsrPreset?.models || []),
+                            ...read(asrModelsAtom)
+                          ].filter(Boolean))
+                        )
+                        const selectedAsrModel = read(asrModelAtom) || asrModelChoices[0] || 'FunAudioLLM/SenseVoiceSmall'
+                        return (
+                          <Select
+                            label={m.asrModelLabel}
+                            labelHidden
+                            value={selectedAsrModel}
+                            options={asrModelChoices.map((id) => ({ value: id, label: id }))}
+                            onChange={(v) => {
+                              set(asrModelAtom, v)
+                              void saveReadSettings({ asrModel: v })
+                            }}
+                          />
+                        )
+                      })()}
+                    </Stack>
                     <Input
                       label={read(hasAsrApiKeyAtom) ? m.asrKeyConfigured : m.asrKeyOptional}
                       placeholder={
