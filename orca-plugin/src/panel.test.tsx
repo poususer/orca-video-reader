@@ -285,13 +285,15 @@ test('settings tab: supports one-click MCP bot registration, disconnect, and on-
     }
   })
   const homeView = await mount(panel, { host, persisted: { plugin: { tab: 'fetch' } } })
-  await homeView.press({ type: 'Button', text: '接入' })
+  const botSwitch = { type: 'Switch', label: '梅丽 (antigravity)' }
+  assert.equal(homeView.valueOf(botSwitch), false)
+  await homeView.toggle(botSwitch)
   assert.equal(registeredBot, '梅丽')
-  assert.ok(homeView.find({ type: 'Button', text: '断开' }))
-  await homeView.press({ type: 'Button', text: '断开' })
+  assert.equal(homeView.valueOf(botSwitch), true)
+  await homeView.toggle(botSwitch)
   assert.equal(unregisteredBot, '梅丽')
   assert.equal(unregisteredTool, 'video-reader')
-  assert.ok(homeView.find({ type: 'Button', text: '接入' }))
+  assert.equal(homeView.valueOf(botSwitch), false)
   assert.deepEqual(homeView.errors, [])
   assert.deepEqual(homeView.warnings, [])
   await homeView.unmount()
@@ -434,6 +436,7 @@ test('home safety notice and settings ASR model Select fetch cleanly with zero w
   await homeView.unmount()
 
   const settingsView = await mount(panel, { host, persisted: { plugin: { tab: 'auth' } } })
+  await settingsView.toggle({ type: 'Collapsible', label: /云端 API 配置/ })
   await settingsView.press({ type: 'Button', text: '获取模型列表' })
   assert.ok(settingsView.find({ type: 'Text', text: '已获取 2 个模型' }))
   const asrSelect = settingsView.find({ type: 'Select', label: '转写模型' })

@@ -1061,163 +1061,171 @@ export default function Panel() {
                 ) : null}
 
                 <Box padding="md" radius="lg" border background="card">
-                  <Stack gap="sm">
+                  <Stack gap="md">
                     <Stack gap="none">
                       <Heading level={3}>{m.readStrategyTitle}</Heading>
                       <Text size="xs" muted>
                         {m.readStrategyDesc}
                       </Text>
                     </Stack>
-                    <Select
-                      label={m.readModeLabel}
-                      value={read(readModeAtom)}
-                      options={[
-                        { value: 'auto', label: lang === 'en' ? 'Auto (delegate long or flagged)' : '自动分流（超阈值或高风险先提纯）' },
-                        { value: 'direct', label: lang === 'en' ? 'Always read directly' : '始终由主 Bot 直读' },
-                        { value: 'worker', label: lang === 'en' ? 'Max Isolation (always digest first)' : '最高安全隔离（全部先提纯）' }
-                      ]}
-                      onChange={(v) => {
-                        const mode = v as 'auto' | 'direct' | 'worker'
-                        set(readModeAtom, mode)
-                        void saveReadSettings({ readMode: mode })
-                      }}
-                    />
-                    <Input
-                      label={m.thresholdLabel}
-                      placeholder="5000"
-                      value={read(thresholdInputAtom)}
-                      onChange={(v) => set(thresholdInputAtom, v)}
-                      onSubmit={() => void saveReadSettings()}
-                    />
-                    <Separator />
-                    <Select
-                      label={m.readerModeLabel}
-                      value={read(readerModeAtom)}
-                      options={[
-                        { value: 'off', label: lang === 'en' ? 'Off' : '关闭' },
-                        {
-                          value: 'cli_codex',
-                          label: lang === 'en'
-                            ? `Codex CLI${st?.readerClis?.codex?.ready ? ' ✓' : ' (not found)'}`
-                            : `本机 Codex 套餐${st?.readerClis?.codex?.ready ? ' ✓' : '（未检测到）'}`
-                        },
-                        {
-                          value: 'cli_agy',
-                          label: lang === 'en'
-                            ? `Antigravity CLI${st?.readerClis?.agy?.ready ? ' ✓' : ' (not found)'}`
-                            : `本机 Antigravity 套餐${st?.readerClis?.agy?.ready ? ' ✓' : '（未检测到）'}`
-                        },
-                        {
-                          value: 'cli_claude',
-                          label: lang === 'en'
-                            ? `Claude Code CLI${st?.readerClis?.claude?.ready ? ' ✓' : ' (not found)'}`
-                            : `本机 Claude 套餐${st?.readerClis?.claude?.ready ? ' ✓' : '（未检测到）'}`
-                        },
-                        {
-                          value: 'http',
-                          label: lang === 'en' ? 'HTTP API' : 'HTTP API'
-                        }
-                      ]}
-                      onChange={(v) => {
-                        const rMode = v as ReaderMode
-                        set(readerModeAtom, rMode)
-                        set(readerModelAtom, '')
-                        set(readerModelsAtom, [])
-                        set(readerModelsTipAtom, '')
-                        void saveReadSettings({ readerMode: rMode, readerModel: '' })
-                      }}
-                    />
-                    {read(readerModeAtom) !== 'off' ? (
-                      <Stack gap="sm">
-                        {read(readerModeAtom) === 'http' ? (
-                          <>
-                            <Select
-                              label={m.readerHttpPresetLabel}
-                              value={detectReaderPreset(read(readerApiBaseAtom))}
-                              options={READER_HTTP_PRESETS.map((p) => ({
-                                value: p.id,
-                                label: lang === 'en' ? p.labelEn : p.labelZh
-                              }))}
-                              onChange={(id) => {
-                                const preset = READER_HTTP_PRESETS.find((p) => p.id === id)
-                                if (preset && preset.apiBase) {
-                                  set(readerApiBaseAtom, preset.apiBase)
-                                  set(readerModelAtom, preset.model)
-                                  set(readerModelsAtom, preset.model ? [preset.model] : [])
-                                }
-                              }}
-                            />
-                            <Input
-                              label={m.readerApiBaseLabel}
-                              placeholder="https://api.siliconflow.cn/v1"
-                              value={read(readerApiBaseAtom)}
-                              onChange={(v) => set(readerApiBaseAtom, v)}
-                            />
-                            <Switch
-                              label={m.readerReuseAsrLabel}
-                              checked={read(readerReuseAsrAtom)}
-                              onChange={(checked) => {
-                                set(readerReuseAsrAtom, checked)
-                                void saveReadSettings({ readerReuseAsrKey: checked })
-                              }}
-                            />
-                            <Input
-                              label={read(hasReaderApiKeyAtom) ? m.readerApiKeySaved : m.readerApiKeyLabel}
-                              placeholder={read(hasReaderApiKeyAtom) ? m.asrKeyPlaceholderSaved : 'sk-...'}
-                              value={read(readerApiKeyInputAtom)}
-                              onChange={(v) => set(readerApiKeyInputAtom, v)}
-                              onSubmit={() => void saveReadSettings()}
-                            />
-                          </>
-                        ) : null}
-                        <Stack gap="xs">
-                          <Row justify="between" align="center" gap="xs">
-                            <Text size="sm" weight="medium">{m.readerModelLabel}</Text>
-                            <Row gap="xs" align="center">
-                              {read(readerModelsTipAtom) ? (
-                                <Text size="xs" muted>{read(readerModelsTipAtom)}</Text>
+                    <Stack gap="sm">
+                      <Select
+                        label={m.readModeLabel}
+                        value={read(readModeAtom)}
+                        options={[
+                          { value: 'auto', label: lang === 'en' ? 'Auto (delegate long or flagged)' : '自动分流（超阈值或高风险先提纯）' },
+                          { value: 'direct', label: lang === 'en' ? 'Always read directly' : '始终由主 Bot 直读' },
+                          { value: 'worker', label: lang === 'en' ? 'Max Isolation (always digest first)' : '最高安全隔离（全部先提纯）' }
+                        ]}
+                        onChange={(v) => {
+                          const mode = v as 'auto' | 'direct' | 'worker'
+                          set(readModeAtom, mode)
+                          void saveReadSettings({ readMode: mode })
+                        }}
+                      />
+                      <Input
+                        label={m.thresholdLabel}
+                        placeholder="5000"
+                        value={read(thresholdInputAtom)}
+                        onChange={(v) => set(thresholdInputAtom, v)}
+                        onSubmit={() => void saveReadSettings()}
+                      />
+                    </Stack>
+                    <Box paddingY="xs">
+                      <Separator />
+                    </Box>
+                    <Stack gap="sm">
+                      <Select
+                        label={m.readerModeLabel}
+                        value={read(readerModeAtom)}
+                        options={[
+                          { value: 'off', label: lang === 'en' ? 'Off' : '关闭' },
+                          {
+                            value: 'cli_codex',
+                            label: lang === 'en'
+                              ? `Codex CLI${st?.readerClis?.codex?.ready ? ' ✓' : ' (not found)'}`
+                              : `本机 Codex 套餐${st?.readerClis?.codex?.ready ? ' ✓' : '（未检测到）'}`
+                          },
+                          {
+                            value: 'cli_agy',
+                            label: lang === 'en'
+                              ? `Antigravity CLI${st?.readerClis?.agy?.ready ? ' ✓' : ' (not found)'}`
+                              : `本机 Antigravity 套餐${st?.readerClis?.agy?.ready ? ' ✓' : '（未检测到）'}`
+                          },
+                          {
+                            value: 'cli_claude',
+                            label: lang === 'en'
+                              ? `Claude Code CLI${st?.readerClis?.claude?.ready ? ' ✓' : ' (not found)'}`
+                              : `本机 Claude 套餐${st?.readerClis?.claude?.ready ? ' ✓' : '（未检测到）'}`
+                          },
+                          {
+                            value: 'http',
+                            label: lang === 'en' ? 'HTTP API' : 'HTTP API'
+                          }
+                        ]}
+                        onChange={(v) => {
+                          const rMode = v as ReaderMode
+                          set(readerModeAtom, rMode)
+                          set(readerModelAtom, '')
+                          set(readerModelsAtom, [])
+                          set(readerModelsTipAtom, '')
+                          void saveReadSettings({ readerMode: rMode, readerModel: '' })
+                        }}
+                      />
+                      {read(readerModeAtom) !== 'off' ? (
+                        <Stack gap="sm">
+                          {read(readerModeAtom) === 'http' ? (
+                            <>
+                              <Select
+                                label={m.readerHttpPresetLabel}
+                                value={detectReaderPreset(read(readerApiBaseAtom))}
+                                options={READER_HTTP_PRESETS.map((p) => ({
+                                  value: p.id,
+                                  label: lang === 'en' ? p.labelEn : p.labelZh
+                                }))}
+                                onChange={(id) => {
+                                  const preset = READER_HTTP_PRESETS.find((p) => p.id === id)
+                                  if (preset) {
+                                    set(readerApiBaseAtom, preset.apiBase)
+                                    set(readerModelAtom, preset.model)
+                                    set(readerModelsAtom, preset.model ? [preset.model] : [])
+                                  }
+                                }}
+                              />
+                              {detectReaderPreset(read(readerApiBaseAtom)) === 'custom' ? (
+                                <Input
+                                  label={m.readerApiBaseLabel}
+                                  placeholder="https://api.siliconflow.cn/v1"
+                                  value={read(readerApiBaseAtom)}
+                                  onChange={(v) => set(readerApiBaseAtom, v)}
+                                />
                               ) : null}
-                              <Button
-                                size="xs"
-                                variant="ghost"
-                                icon="refresh"
-                                disabled={read(readerModelsBusyAtom)}
-                                onPress={() => fetchReaderModels()}
-                              >
-                                {read(readerModelsBusyAtom) ? m.btnFetchingModels : m.btnFetchModels}
-                              </Button>
+                              <Switch
+                                label={m.readerReuseAsrLabel}
+                                checked={read(readerReuseAsrAtom)}
+                                onChange={(checked) => {
+                                  set(readerReuseAsrAtom, checked)
+                                  void saveReadSettings({ readerReuseAsrKey: checked })
+                                }}
+                              />
+                              <Input
+                                label={read(hasReaderApiKeyAtom) ? m.readerApiKeySaved : m.readerApiKeyLabel}
+                                placeholder={read(hasReaderApiKeyAtom) ? m.asrKeyPlaceholderSaved : 'sk-...'}
+                                value={read(readerApiKeyInputAtom)}
+                                onChange={(v) => set(readerApiKeyInputAtom, v)}
+                                onSubmit={() => void saveReadSettings()}
+                              />
+                            </>
+                          ) : null}
+                          <Stack gap="xs">
+                            <Row justify="between" align="center" gap="xs">
+                              <Text size="sm" weight="medium">{m.readerModelLabel}</Text>
+                              <Row gap="xs" align="center">
+                                {read(readerModelsTipAtom) ? (
+                                  <Text size="xs" muted>{read(readerModelsTipAtom)}</Text>
+                                ) : null}
+                                <Button
+                                  size="xs"
+                                  variant="ghost"
+                                  icon="refresh"
+                                  disabled={read(readerModelsBusyAtom)}
+                                  onPress={() => fetchReaderModels()}
+                                >
+                                  {read(readerModelsBusyAtom) ? m.btnFetchingModels : m.btnFetchModels}
+                                </Button>
+                              </Row>
                             </Row>
-                          </Row>
-                          <Select
-                            label={m.readerModelLabel}
-                            labelHidden
-                            value={read(readerModelAtom) || READER_MODEL_AUTO}
-                            options={[
-                              { value: READER_MODEL_AUTO, label: m.readerModelAuto },
-                              ...Array.from(new Set([read(readerModelAtom), ...read(readerModelsAtom)].filter(Boolean))).map((id) => ({
-                                value: id,
-                                label: id
-                              }))
-                            ]}
-                            onChange={(v) => {
-                              const next = v === READER_MODEL_AUTO ? '' : v
-                              set(readerModelAtom, next)
-                              void saveReadSettings({ readerModel: next })
-                            }}
-                          />
+                            <Select
+                              label={m.readerModelLabel}
+                              labelHidden
+                              value={read(readerModelAtom) || READER_MODEL_AUTO}
+                              options={[
+                                { value: READER_MODEL_AUTO, label: m.readerModelAuto },
+                                ...Array.from(new Set([read(readerModelAtom), ...read(readerModelsAtom)].filter(Boolean))).map((id) => ({
+                                  value: id,
+                                  label: id
+                                }))
+                              ]}
+                              onChange={(v) => {
+                                const next = v === READER_MODEL_AUTO ? '' : v
+                                set(readerModelAtom, next)
+                                void saveReadSettings({ readerModel: next })
+                              }}
+                            />
+                          </Stack>
+                          {read(readerModeAtom) === 'http' ? (
+                            <Row justify="between" align="center">
+                              <Button size="sm" variant="outline" icon="check" onPress={() => void saveReadSettings()}>
+                                {m.btnSaveSettings}
+                              </Button>
+                              {read(settingsSavedTip) ? (
+                                <Text muted size="xs">{read(settingsSavedTip)}</Text>
+                              ) : null}
+                            </Row>
+                          ) : null}
                         </Stack>
-                        {read(readerModeAtom) === 'http' ? (
-                          <Row justify="between" align="center">
-                            <Button size="sm" variant="outline" icon="check" onPress={() => void saveReadSettings()}>
-                              {m.btnSaveSettings}
-                            </Button>
-                            {read(settingsSavedTip) ? (
-                              <Text muted size="xs">{read(settingsSavedTip)}</Text>
-                            ) : null}
-                          </Row>
-                        ) : null}
-                      </Stack>
-                    ) : null}
+                      ) : null}
+                    </Stack>
                     <Callout tone="neutral" icon="info" title={m.safetyNoticeTitle}>
                       <Text size="xs">{m.safetyNoticeDesc}</Text>
                     </Callout>
@@ -1246,39 +1254,22 @@ export default function Panel() {
                     </Row>
                     {st?.mcp?.bots && st.mcp.bots.length > 0 ? (
                       <Stack gap="xs">
-                        {st.mcp.bots.map((b) => (
-                          <Row key={b.id} justify="between" align="center">
-                            <Text size="sm">
-                              {b.agent ? `${b.name} (${b.agent})` : b.name}
-                            </Text>
-                            {b.connected ? (
-                              <Row gap="xs" align="center">
-                                <Badge tone="success">{m.mcpBtnConnected}</Badge>
-                                {b.removable !== false ? (
-                                  <Button
-                                    size="xs"
-                                    variant="ghost"
-                                    tone="danger"
-                                    disabled={read(mcpBusyBotAtom) !== null}
-                                    onPress={() => void unregisterMcpBot(b.name, b.toolName)}
-                                  >
-                                    {read(mcpBusyBotAtom) === `rm:${b.name}` ? m.mcpBtnDisconnecting : m.mcpBtnDisconnect}
-                                  </Button>
-                                ) : null}
-                              </Row>
-                            ) : (
-                              <Button
-                                size="xs"
-                                variant="outline"
-                                icon="link"
-                                disabled={read(mcpBusyBotAtom) !== null}
-                                onPress={() => void registerMcpBot(b.name)}
-                              >
-                                {read(mcpBusyBotAtom) === b.name ? m.mcpBtnRegistering : m.mcpBtnRegister}
-                              </Button>
-                            )}
-                          </Row>
-                        ))}
+                        {st.mcp.bots.map((b) => {
+                          const botLabel = b.agent ? `${b.name} (${b.agent})` : b.name
+                          const lockedInherited = Boolean(b.connected) && b.removable === false
+                          return (
+                            <Switch
+                              key={b.id}
+                              label={botLabel}
+                              checked={Boolean(b.connected)}
+                              disabled={read(mcpBusyBotAtom) !== null || lockedInherited}
+                              onChange={(checked) => {
+                                if (checked) void registerMcpBot(b.name)
+                                else void unregisterMcpBot(b.name, b.toolName)
+                              }}
+                            />
+                          )
+                        })}
                         {read(mcpTipAtom) ? (
                           <Callout tone={read(mcpTipAtom)?.ok ? 'success' : 'danger'}>
                             <Text size="xs">{read(mcpTipAtom)?.text}</Text>
@@ -1551,98 +1542,113 @@ export default function Panel() {
                         void saveReadSettings({ asrMode: mode })
                       }}
                     />
-                    <Select
-                      label={m.asrPresetLabel}
-                      value={detectAsrPreset(read(asrApiBaseAtom))}
-                      options={ASR_PRESETS.map((p) => ({
-                        value: p.id,
-                        label: lang === 'en' ? p.labelEn : p.labelZh
-                      }))}
-                      onChange={(id) => {
-                        const preset = ASR_PRESETS.find((p) => p.id === id)
-                        if (preset) {
-                          set(asrProviderAtom, preset.provider)
-                          set(asrModelsAtom, [...preset.models])
-                          set(asrModelsTipAtom, '')
-                          if (preset.apiBase) {
-                            set(asrApiBaseAtom, preset.apiBase)
-                            set(asrModelAtom, preset.model)
-                          }
-                        }
-                      }}
-                    />
-                    <Input
-                      label={m.asrBaseLabel}
-                      placeholder="https://api.siliconflow.cn/v1"
-                      value={read(asrApiBaseAtom)}
-                      onChange={(v) => set(asrApiBaseAtom, v)}
-                    />
-                    <Stack gap="xs">
-                      <Row justify="between" align="center" gap="xs">
-                        <Text size="sm" weight="medium">{m.asrModelLabel}</Text>
-                        <Row gap="xs" align="center">
-                          {read(asrModelsTipAtom) ? (
-                            <Text size="xs" muted>{read(asrModelsTipAtom)}</Text>
-                          ) : null}
-                          <Button
-                            size="xs"
-                            variant="ghost"
-                            icon="refresh"
-                            disabled={read(asrModelsBusyAtom)}
-                            onPress={() => fetchAsrModels()}
-                          >
-                            {read(asrModelsBusyAtom) ? m.btnFetchingModels : m.btnFetchModels}
-                          </Button>
-                        </Row>
-                      </Row>
-                      {(() => {
-                        const activeAsrPreset = ASR_PRESETS.find((p) => p.id === detectAsrPreset(read(asrApiBaseAtom)))
-                        const asrModelChoices = Array.from(
-                          new Set([
-                            read(asrModelAtom),
-                            ...(activeAsrPreset?.models || []),
-                            ...read(asrModelsAtom)
-                          ].filter(Boolean))
-                        )
-                        const selectedAsrModel = read(asrModelAtom) || asrModelChoices[0] || 'FunAudioLLM/SenseVoiceSmall'
-                        return (
-                          <Select
-                            label={m.asrModelLabel}
-                            labelHidden
-                            value={selectedAsrModel}
-                            options={asrModelChoices.map((id) => ({ value: id, label: id }))}
-                            onChange={(v) => {
-                              set(asrModelAtom, v)
-                              void saveReadSettings({ asrModel: v })
-                            }}
-                          />
-                        )
-                      })()}
-                    </Stack>
-                    <Input
-                      label={read(hasAsrApiKeyAtom) ? m.asrKeyConfigured : m.asrKeyOptional}
-                      placeholder={
-                        read(hasAsrApiKeyAtom)
-                          ? m.asrKeyPlaceholderSaved
-                          : (() => {
-                              const p = ASR_PRESETS.find((item) => item.id === detectAsrPreset(read(asrApiBaseAtom)))
-                              return p ? (lang === 'en' ? p.keyHintEn : p.keyHintZh) : 'API Key'
-                            })()
-                      }
-                      value={read(asrApiKeyInputAtom)}
-                      onChange={(v) => set(asrApiKeyInputAtom, v)}
-                      onSubmit={() => void saveReadSettings()}
-                    />
-                    <Row justify="between" align="center">
-                      <Button size="sm" variant="outline" icon="check" onPress={() => void saveReadSettings()}>
-                        {m.btnSaveSettings}
-                      </Button>
-                      {read(settingsSavedTip) ? (
-                        <Text muted size="xs">
-                          {read(settingsSavedTip)}
-                        </Text>
-                      ) : null}
-                    </Row>
+                    {read(asrModeAtom) !== 'local' ? (() => {
+                      const activeAsrPresetId = detectAsrPreset(read(asrApiBaseAtom))
+                      const activeAsrPreset = ASR_PRESETS.find((p) => p.id === activeAsrPresetId)
+                      const providerDisplay = activeAsrPreset
+                        ? (lang === 'en' ? activeAsrPreset.labelEn : activeAsrPreset.labelZh)
+                        : (lang === 'en' ? 'Custom API' : '自定义接口')
+                      const asrModelChoices = Array.from(
+                        new Set([
+                          read(asrModelAtom),
+                          ...(activeAsrPreset?.models || []),
+                          ...read(asrModelsAtom)
+                        ].filter(Boolean))
+                      )
+                      const selectedAsrModel = read(asrModelAtom) || asrModelChoices[0] || 'FunAudioLLM/SenseVoiceSmall'
+                      return (
+                        <Collapsible
+                          title={m.asrCloudConfigTitle(providerDisplay, read(hasAsrApiKeyAtom))}
+                          defaultOpen={!read(hasAsrApiKeyAtom) && read(asrModeAtom) === 'cloud'}
+                        >
+                          <Stack gap="sm">
+                            <Select
+                              label={m.asrPresetLabel}
+                              value={activeAsrPresetId}
+                              options={ASR_PRESETS.map((p) => ({
+                                value: p.id,
+                                label: lang === 'en' ? p.labelEn : p.labelZh
+                              }))}
+                              onChange={(id) => {
+                                const preset = ASR_PRESETS.find((p) => p.id === id)
+                                if (preset) {
+                                  set(asrProviderAtom, preset.provider)
+                                  set(asrModelsAtom, [...preset.models])
+                                  set(asrModelsTipAtom, '')
+                                  set(asrApiBaseAtom, preset.apiBase)
+                                  if (preset.model) set(asrModelAtom, preset.model)
+                                }
+                              }}
+                            />
+                            {activeAsrPresetId === 'custom' ? (
+                              <Input
+                                label={m.asrBaseLabel}
+                                placeholder="https://api.siliconflow.cn/v1"
+                                value={read(asrApiBaseAtom)}
+                                onChange={(v) => {
+                                  set(asrApiBaseAtom, v)
+                                  const lower = v.toLowerCase()
+                                  if (lower.includes('dashscope.aliyuncs.com')) set(asrProviderAtom, 'dashscope')
+                                  else if (lower.includes('api.deepgram.com')) set(asrProviderAtom, 'deepgram')
+                                  else if (lower.includes('openspeech.bytedance.com')) set(asrProviderAtom, 'volcengine')
+                                  else set(asrProviderAtom, 'openai')
+                                }}
+                              />
+                            ) : null}
+                            <Stack gap="xs">
+                              <Row justify="between" align="center" gap="xs">
+                                <Text size="sm" weight="medium">{m.asrModelLabel}</Text>
+                                <Row gap="xs" align="center">
+                                  {read(asrModelsTipAtom) ? (
+                                    <Text size="xs" muted>{read(asrModelsTipAtom)}</Text>
+                                  ) : null}
+                                  <Button
+                                    size="xs"
+                                    variant="ghost"
+                                    icon="refresh"
+                                    disabled={read(asrModelsBusyAtom)}
+                                    onPress={() => fetchAsrModels()}
+                                  >
+                                    {read(asrModelsBusyAtom) ? m.btnFetchingModels : m.btnFetchModels}
+                                  </Button>
+                                </Row>
+                              </Row>
+                              <Select
+                                label={m.asrModelLabel}
+                                labelHidden
+                                value={selectedAsrModel}
+                                options={asrModelChoices.map((id) => ({ value: id, label: id }))}
+                                onChange={(v) => {
+                                  set(asrModelAtom, v)
+                                  void saveReadSettings({ asrModel: v })
+                                }}
+                              />
+                            </Stack>
+                            <Input
+                              label={read(hasAsrApiKeyAtom) ? m.asrKeyConfigured : m.asrKeyOptional}
+                              placeholder={
+                                read(hasAsrApiKeyAtom)
+                                  ? m.asrKeyPlaceholderSaved
+                                  : (activeAsrPreset ? (lang === 'en' ? activeAsrPreset.keyHintEn : activeAsrPreset.keyHintZh) : 'API Key')
+                              }
+                              value={read(asrApiKeyInputAtom)}
+                              onChange={(v) => set(asrApiKeyInputAtom, v)}
+                              onSubmit={() => void saveReadSettings()}
+                            />
+                            <Row justify="between" align="center">
+                              <Button size="sm" variant="outline" icon="check" onPress={() => void saveReadSettings()}>
+                                {m.btnSaveSettings}
+                              </Button>
+                              {read(settingsSavedTip) ? (
+                                <Text muted size="xs">
+                                  {read(settingsSavedTip)}
+                                </Text>
+                              ) : null}
+                            </Row>
+                          </Stack>
+                        </Collapsible>
+                      )
+                    })() : null}
                   </Stack>
                 </Box>
 

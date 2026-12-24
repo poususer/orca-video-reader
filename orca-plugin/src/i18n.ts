@@ -88,7 +88,9 @@ const DICT = {
     readModeLabel: '长文读取方式',
     thresholdLabel: '自动分流阈值（字）',
     asrModeLabel: '转写模式',
-    asrPresetLabel: '云端平台预设',
+    asrCloudConfigTitle: (provider: string, configured: boolean) =>
+      configured ? `云端 API 配置 · ${provider}（已配置）` : `云端 API 配置 · ${provider}（未配置）`,
+    asrPresetLabel: '云端平台',
     asrBaseLabel: '接口地址',
     asrModelLabel: '转写模型',
     asrKeyConfigured: '云端 API Key（已保存）',
@@ -226,7 +228,9 @@ const DICT = {
     readModeLabel: 'Reading mode',
     thresholdLabel: 'Auto-delegate threshold (chars)',
     asrModeLabel: 'ASR mode',
-    asrPresetLabel: 'Provider preset',
+    asrCloudConfigTitle: (provider: string, configured: boolean) =>
+      configured ? `Cloud API · ${provider} (configured)` : `Cloud API · ${provider} (not set)`,
+    asrPresetLabel: 'Cloud provider',
     asrBaseLabel: 'API Base URL',
     asrModelLabel: 'ASR Model',
     asrKeyConfigured: 'Cloud API Key (saved)',
