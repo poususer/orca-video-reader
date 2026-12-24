@@ -488,7 +488,7 @@ test('library: dynamic platform filter shows only present platforms and collapse
   assert.ok(globalView.find({ type: 'Button', text: 'X' }))
   assert.equal(globalView.find({ type: 'Button', text: 'Bilibili' }), null)
   assert.equal(globalView.find({ type: 'Button', text: 'Douyin' }), null)
-  assert.equal(globalView.find({ type: 'Select', label: 'More platforms' }), null)
+  assert.equal(globalView.find({ type: 'Button', text: /^\+\d+$/ }), null)
   assert.deepEqual(globalView.errors, [])
   assert.deepEqual(globalView.warnings, [])
   await globalView.unmount()
@@ -550,20 +550,22 @@ test('library: dynamic platform filter shows only present platforms and collapse
     }
   })
   const manyView = await mount(panel, { host: manyHost, persisted: { plugin: { tab: 'library' } } })
-  // When >3 platforms exist, top 2 by count show as chips (B站, YouTube) so the bar stays single-line,
-  // and the remaining 3 (抖音, X, TikTok) collapse into the overflow Select dropdown.
+  // Top 3 by count show as chips: B站 (3), YouTube (2), 抖音 (2); overflow collapses into a matching +2 chip
   assert.ok(manyView.find({ type: 'Button', text: '全部' }))
   assert.ok(manyView.find({ type: 'Button', text: 'B站' }))
   assert.ok(manyView.find({ type: 'Button', text: 'YouTube' }))
-  assert.equal(manyView.find({ type: 'Button', text: '抖音' }), null)
+  assert.ok(manyView.find({ type: 'Button', text: '抖音' }))
   assert.equal(manyView.find({ type: 'Button', text: 'X' }), null)
   assert.equal(manyView.find({ type: 'Button', text: 'TikTok' }), null)
-  const moreSelect = manyView.find({ type: 'Select', label: '更多平台' })
-  assert.ok(moreSelect)
-  await manyView.select(moreSelect, 'tiktok')
+  await manyView.press({ type: 'Button', text: '+2' })
+  assert.ok(manyView.find({ type: 'Button', text: 'X' }))
+  assert.ok(manyView.find({ type: 'Button', text: 'TikTok' }))
+  await manyView.press({ type: 'Button', text: 'TikTok' })
   assert.ok(manyView.find({ type: 'ListItem', label: 'TikTok Clip' }))
   assert.equal(manyView.find({ type: 'ListItem', label: 'B站视频1' }), null)
   assert.equal(manyView.find({ type: 'ListItem', label: 'X Clip' }), null)
+  await manyView.press({ type: 'Button', text: '收起' })
+  assert.equal(manyView.find({ type: 'Button', text: 'TikTok' }), null)
 
   // Return to all and open detail to check isolation hint in cleaned view
   await manyView.press({ type: 'Button', text: '全部' })

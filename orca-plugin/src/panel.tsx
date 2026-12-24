@@ -38,9 +38,7 @@ type TabId = 'fetch' | 'library' | 'auth'
 type PlatformFilter = 'all' | string
 type PreviewView = 'cleaned' | 'digest' | 'raw'
 
-const MAX_CHIPS_WITHOUT_OVERFLOW = 3
-const MAX_CHIPS_WITH_OVERFLOW = 2
-const MORE_PLATFORM_NONE = '__more__'
+const MAX_VISIBLE_PLATFORM_CHIPS = 3
 const PLATFORM_TIE_ORDER = [
   'bilibili',
   'youtube',
@@ -69,6 +67,7 @@ const fetchResult = atom<UnderstandOutput | null>(null)
 
 const searchQuery = atom('')
 const platformFilter = atom<PlatformFilter>('all')
+const morePlatformsOpenAtom = atom(false)
 const allItemsAtom = atom<LibraryItemSummary[]>([])
 /** Available platforms derived from actual library contents, ordered by item count descending. */
 const platformStatsAtom = derived<{ id: string; count: number }[]>(() => {
@@ -868,7 +867,7 @@ function renderFilterChip(id: PlatformFilter, label: string, active: PlatformFil
   return (
     <Button
       key={id}
-      size="xs"
+      size="sm"
       variant={active === id ? 'solid' : 'ghost'}
       tone={active === id ? 'accent' : 'neutral'}
       onPress={() => setPlatform(id)}
@@ -888,10 +887,11 @@ export default function Panel() {
   const items = read(itemsAtom)
   const platformStats = read(platformStatsAtom)
   const filter = read(platformFilter)
-  const chipLimit = platformStats.length > MAX_CHIPS_WITHOUT_OVERFLOW ? MAX_CHIPS_WITH_OVERFLOW : MAX_CHIPS_WITHOUT_OVERFLOW
-  const visiblePlatforms = platformStats.slice(0, chipLimit)
-  const overflowPlatforms = platformStats.slice(chipLimit)
+  const moreOpen = read(morePlatformsOpenAtom)
+  const visiblePlatforms = platformStats.slice(0, MAX_VISIBLE_PLATFORM_CHIPS)
+  const overflowPlatforms = platformStats.slice(MAX_VISIBLE_PLATFORM_CHIPS)
   const isOverflowSelected = overflowPlatforms.some((p) => p.id === filter)
+  const shownPlatforms = moreOpen ? platformStats : visiblePlatforms
   const preview = read(previewAtom)
   const qr = read(qrState)
   const authBusy = read(busyAuth)
@@ -1455,48 +1455,29 @@ export default function Panel() {
                 </Stack>
               ) : (
                 <Stack gap="md">
-                  <Box direction="row" align="center" gap="xs">
-                    <Box grow minWidth={0}>
-                      <Input
-                        label={m.searchLabel}
-                        labelHidden
-                        type="search"
-                        placeholder={m.searchPlaceholder}
-                        value={read(searchQuery)}
-                        onChange={onSearchInput}
-                      />
-                    </Box>
-                    <Box shrink={false}>
-                      <IconButton
-                        icon="layers"
-                        label={m.dedupeLabel}
-                        tooltip={m.dedupeLabel}
-                        variant="ghost"
-                        size="sm"
-                        onPress={() => void runDedupe()}
-                      />
-                    </Box>
-                  </Box>
+                  <Input
+                    label={m.searchLabel}
+                    labelHidden
+                    type="search"
+                    placeholder={m.searchPlaceholder}
+                    value={read(searchQuery)}
+                    onChange={onSearchInput}
+                  />
 
-                  <Row gap="xs" align="center" wrap>
+                  <Row gap="sm" align="center" wrap>
                     {renderFilterChip('all', m.filterAll, filter)}
-                    {visiblePlatforms.map((p) =>
+                    {shownPlatforms.map((p) =>
                       renderFilterChip(p.id, platformShortLabel(p.id, lang), filter)
                     )}
                     {overflowPlatforms.length > 0 ? (
-                      <Select
-                        label={m.filterMoreLabel}
-                        labelHidden
-                        value={isOverflowSelected ? filter : MORE_PLATFORM_NONE}
-                        options={[
-                          { value: MORE_PLATFORM_NONE, label: m.filterMorePlaceholder(overflowPlatforms.length) },
-                          ...overflowPlatforms.map((p) => ({
-                            value: p.id,
-                            label: `${platformShortLabel(p.id, lang)} (${p.count})`
-                          }))
-                        ]}
-                        onChange={(v) => setPlatform(v === MORE_PLATFORM_NONE ? 'all' : v)}
-                      />
+                      <Button
+                        size="sm"
+                        variant={isOverflowSelected && !moreOpen ? 'outline' : 'ghost'}
+                        tone={isOverflowSelected && !moreOpen ? 'accent' : 'neutral'}
+                        onPress={() => set(morePlatformsOpenAtom, !moreOpen)}
+                      >
+                        {moreOpen ? m.filterLess : `+${overflowPlatforms.length}`}
+                      </Button>
                     ) : null}
                   </Row>
 
@@ -1519,9 +1500,19 @@ export default function Panel() {
                     />
                   ) : (
                     <Stack gap="xs">
-                      <Text size="xs" muted>
-                        {m.totalItems(items.length)}
-                      </Text>
+                      <Row justify="between" align="center">
+                        <Text size="xs" muted>
+                          {m.totalItems(items.length)}
+                        </Text>
+                        <IconButton
+                          icon="layers"
+                          label={m.dedupeLabel}
+                          tooltip={m.dedupeLabel}
+                          variant="ghost"
+                          size="xs"
+                          onPress={() => void runDedupe()}
+                        />
+                      </Row>
                       {items.map((item) => renderLibraryRow(item, confirmingId === item.id, lang))}
                     </Stack>
                   )}
