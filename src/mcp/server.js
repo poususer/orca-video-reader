@@ -86,6 +86,10 @@ const TOOLS = [
           type: "number",
           description: "结束行号（inclusive，默认 startLine + 119）",
         },
+        autoDistill: {
+          type: "boolean",
+          description: "当 view='digest' 且尚未生成提纯版时，是否自动调用插件内置无工具阅读脑现场生成（需用户已在设置中开启阅读脑）",
+        },
       },
       required: ["ref"],
     },
@@ -238,6 +242,9 @@ async function handleToolCall(name, args = {}) {
         if (args.fetchDanmaku === true && !current.fetchDanmaku) {
           violations.push("fetchDanmaku (false -> true)");
         }
+        if (args.readerMode === "off" && current.readerMode && current.readerMode !== "off") {
+          violations.push(`readerMode (${current.readerMode} -> off)`);
+        }
         if (violations.length > 0) {
           return textResult(
             `出于防提示词注入安全限制，禁止通过 MCP 工具调低安全等级（被拦截项：${violations.join("、")}）。如需放宽策略，请在 Video Reader 插件界面中由人工手动修改。`,
@@ -294,9 +301,13 @@ async function handleToolCall(name, args = {}) {
       let contentText = "";
       let activePath = found.path;
       if (view === "digest") {
-        const d = runtime.getDigest(found.entry.id);
+        let d = runtime.getDigest(found.entry.id);
+        if (!d && args.autoDistill === true) {
+          await runtime.distill(found.entry.id);
+          d = runtime.getDigest(found.entry.id);
+        }
         if (!d) {
-          return textResult(`该存档尚无已保存的提纯版（${found.entry.id}），可先用 view="cleaned" 阅读或派只读 Worker 提纯后调用 textlib_save_digest 保存复用。`, true);
+          return textResult(`该存档尚无已保存的提纯版（${found.entry.id}），可先用 view="cleaned" 阅读、在插件中开启内置无工具阅读脑一键提纯，或派只读 Worker 提纯后调用 textlib_save_digest 保存复用。`, true);
         }
         contentText = d.content;
         activePath = d.path;

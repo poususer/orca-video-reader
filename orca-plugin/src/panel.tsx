@@ -31,7 +31,7 @@ import {
   Text,
   type PanelContext
 } from 'orca'
-import type { LibraryItemSummary, StatusOutput, UnderstandOutput } from './protocol'
+import type { LibraryItemSummary, ReaderMode, StatusOutput, UnderstandOutput } from './protocol'
 import { getMessages, resolveUiLang, type ResolvedLang, type UiLanguagePref } from './i18n'
 
 type TabId = 'fetch' | 'library' | 'auth'
@@ -109,12 +109,35 @@ function detectAsrPreset(apiBase: string): string {
   return hit ? hit.id : 'custom'
 }
 
+const READER_HTTP_PRESETS = [
+  { id: 'siliconflow', label: '硅基流动 SiliconFlow（免费 Qwen2.5-7B）', apiBase: 'https://api.siliconflow.cn/v1', model: 'Qwen/Qwen2.5-7B-Instruct' },
+  { id: 'dashscope', label: '阿里云百炼 DashScope（qwen-turbo · 极速）', apiBase: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-turbo' },
+  { id: 'deepseek', label: 'DeepSeek 官方（deepseek-chat）', apiBase: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+  { id: 'openai', label: 'OpenAI 官方（gpt-4o-mini）', apiBase: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+  { id: 'ollama', label: '本机 Ollama / 本地反代（免 Key）', apiBase: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b' },
+  { id: 'custom', label: '自定义 OpenAI 兼容接口', apiBase: '', model: '' }
+] as const
+
+function detectReaderPreset(apiBase: string): string {
+  const b = String(apiBase || '').trim().replace(/\/+$/, '')
+  const hit = READER_HTTP_PRESETS.find((p) => p.apiBase && p.apiBase === b)
+  return hit ? hit.id : 'custom'
+}
+
 const asrModeAtom = atom<'auto' | 'cloud' | 'local'>('auto')
 const asrProviderAtom = atom<'openai' | 'dashscope' | 'deepgram' | 'volcengine'>('openai')
 const asrApiBaseAtom = atom('https://api.siliconflow.cn/v1')
 const asrModelAtom = atom('FunAudioLLM/SenseVoiceSmall')
 const asrApiKeyInputAtom = atom('')
 const hasAsrApiKeyAtom = atom(false)
+const readerModeAtom = atom<ReaderMode>('off')
+const readerModelAtom = atom('')
+const readerApiBaseAtom = atom('')
+const readerReuseAsrAtom = atom(true)
+const readerApiKeyInputAtom = atom('')
+const hasReaderApiKeyAtom = atom(false)
+const distillingAtom = atom(false)
+const distillTipAtom = atom<{ ok: boolean; text: string } | null>(null)
 const settingsSavedTip = atom('')
 const mcpBusyBotAtom = atom<string | null>(null)
 const mcpTipAtom = atom<{ ok: boolean; text: string } | null>(null)
@@ -187,6 +210,11 @@ async function refreshAll(): Promise<void> {
     set(asrApiBaseAtom, st.settings.asrApiBase || 'https://api.siliconflow.cn/v1')
     set(asrModelAtom, st.settings.asrModel || 'FunAudioLLM/SenseVoiceSmall')
     set(hasAsrApiKeyAtom, Boolean(st.settings.hasAsrApiKey))
+    set(readerModeAtom, (st.settings.readerMode as ReaderMode) || 'off')
+    set(readerModelAtom, st.settings.readerModel || '')
+    set(readerApiBaseAtom, st.settings.readerApiBase || '')
+    set(readerReuseAsrAtom, st.settings.readerReuseAsrKey !== false)
+    set(hasReaderApiKeyAtom, Boolean(st.settings.hasReaderApiKey))
   }
 }
 
@@ -197,6 +225,8 @@ async function saveReadSettings(patchOverride?: {
   fetchComments?: boolean
   fetchDanmaku?: boolean
   asrMode?: 'auto' | 'cloud' | 'local'
+  readerMode?: ReaderMode
+  readerReuseAsrKey?: boolean
 }): Promise<void> {
   const uiLanguage = patchOverride?.uiLanguage ?? read(uiLangPrefAtom)
   const mode = patchOverride?.readMode ?? read(readModeAtom)
@@ -204,8 +234,11 @@ async function saveReadSettings(patchOverride?: {
   const comments = patchOverride?.fetchComments ?? read(fetchCommentsAtom)
   const danmaku = patchOverride?.fetchDanmaku ?? read(fetchDanmakuAtom)
   const asrMode = patchOverride?.asrMode ?? read(asrModeAtom)
+  const readerMode = patchOverride?.readerMode ?? read(readerModeAtom)
+  const readerReuseAsrKey = patchOverride?.readerReuseAsrKey ?? read(readerReuseAsrAtom)
   const threshold = Number(read(thresholdInputAtom))
   const apiKey = read(asrApiKeyInputAtom).trim()
+  const readerApiKey = read(readerApiKeyInputAtom).trim()
   const patch: Record<string, any> = {
     uiLanguage,
     readMode: mode,
@@ -215,9 +248,14 @@ async function saveReadSettings(patchOverride?: {
     asrMode,
     asrProvider: read(asrProviderAtom),
     asrApiBase: read(asrApiBaseAtom).trim(),
-    asrModel: read(asrModelAtom).trim()
+    asrModel: read(asrModelAtom).trim(),
+    readerMode,
+    readerModel: read(readerModelAtom).trim(),
+    readerApiBase: read(readerApiBaseAtom).trim(),
+    readerReuseAsrKey
   }
   if (apiKey) patch.asrApiKey = apiKey
+  if (readerApiKey) patch.readerApiKey = readerApiKey
   if (Number.isFinite(threshold) && threshold >= 500) {
     patch.workerThresholdChars = Math.round(threshold)
   }
@@ -234,13 +272,38 @@ async function saveReadSettings(patchOverride?: {
     set(asrApiBaseAtom, res.settings.asrApiBase)
     set(asrModelAtom, res.settings.asrModel)
     set(hasAsrApiKeyAtom, Boolean(res.settings.hasAsrApiKey))
+    set(readerModeAtom, (res.settings.readerMode as ReaderMode) || 'off')
+    set(readerModelAtom, res.settings.readerModel || '')
+    set(readerApiBaseAtom, res.settings.readerApiBase || '')
+    set(readerReuseAsrAtom, res.settings.readerReuseAsrKey !== false)
+    set(hasReaderApiKeyAtom, Boolean(res.settings.hasReaderApiKey))
     if (apiKey) set(asrApiKeyInputAtom, '')
+    if (readerApiKey) set(readerApiKeyInputAtom, '')
     const m = getMessages(resolveUiLang((res.settings.uiLanguage as UiLanguagePref) || 'auto'))
     set(
       settingsSavedTip,
-      apiKey ? m.savedKeyTip : m.savedThresholdTip(res.settings.workerThresholdChars)
+      apiKey ? m.savedKeyTip : (patchOverride?.readerMode ? m.readerSavedTip : m.savedThresholdTip(res.settings.workerThresholdChars))
     )
     await refreshAll()
+  }
+}
+
+async function runDistillCurrent(): Promise<void> {
+  const cur = read(previewAtom)
+  if (!cur || read(distillingAtom)) return
+  set(distillingAtom, true)
+  set(distillTipAtom, null)
+  try {
+    const res = await plugin.request('library.distill', { ref: cur.id }, { timeoutMs: 110_000 })
+    set(distillTipAtom, { ok: res.ok, text: res.message })
+    if (res.ok) {
+      await openPreview(cur.id, 'digest')
+      await refreshAll()
+    }
+  } catch (e: any) {
+    set(distillTipAtom, { ok: false, text: e?.message || '提纯失败' })
+  } finally {
+    set(distillingAtom, false)
   }
 }
 
@@ -771,6 +834,99 @@ export default function Panel() {
                       onChange={(v) => set(thresholdInputAtom, v)}
                       onSubmit={() => void saveReadSettings()}
                     />
+                    <Separator />
+                    <Select
+                      label={m.readerModeLabel}
+                      value={read(readerModeAtom)}
+                      options={[
+                        { value: 'off', label: lang === 'en' ? 'Off (delegate to read-only Worker)' : '关闭（由宿主 Bot 按需派只读 Worker）' },
+                        {
+                          value: 'cli_codex',
+                          label: lang === 'en'
+                            ? `Codex CLI subscription (read-only sandbox)${st?.readerClis?.codex?.ready ? ' ✓' : ' (not found)'}`
+                            : `复用本机 Codex 套餐（只读空沙盒 · 免 Key）${st?.readerClis?.codex?.ready ? ' ✓' : ' · 未检测到'}`
+                        },
+                        {
+                          value: 'cli_agy',
+                          label: lang === 'en'
+                            ? `Antigravity CLI subscription (plan sandbox)${st?.readerClis?.agy?.ready ? ' ✓' : ' (not found)'}`
+                            : `复用本机 Antigravity 套餐（只读空沙盒 · 免 Key）${st?.readerClis?.agy?.ready ? ' ✓' : ' · 未检测到'}`
+                        },
+                        {
+                          value: 'cli_claude',
+                          label: lang === 'en'
+                            ? `Claude Code CLI subscription (--tools "")${st?.readerClis?.claude?.ready ? ' ✓' : ' (not found)'}`
+                            : `复用本机 Claude 套餐（物理 0 工具 · 免 Key）${st?.readerClis?.claude?.ready ? ' ✓' : ' · 未检测到'}`
+                        },
+                        {
+                          value: 'http',
+                          label: lang === 'en'
+                            ? 'Direct HTTP API (fastest · 0 tools · reuse ASR key or Ollama)'
+                            : '轻量 HTTP API（1–2 秒极速 · 物理 0 工具 · 可复用转写 Key）'
+                        }
+                      ]}
+                      onChange={(v) => {
+                        const rMode = v as ReaderMode
+                        set(readerModeAtom, rMode)
+                        void saveReadSettings({ readerMode: rMode })
+                      }}
+                    />
+                    {read(readerModeAtom) !== 'off' ? (
+                      <Stack gap="xs">
+                        <Input
+                          label={m.readerModelLabel}
+                          placeholder={m.readerModelPlaceholder}
+                          value={read(readerModelAtom)}
+                          onChange={(v) => set(readerModelAtom, v)}
+                          onSubmit={() => void saveReadSettings()}
+                        />
+                        {read(readerModeAtom) === 'http' ? (
+                          <>
+                            <Select
+                              label={m.readerHttpPresetLabel}
+                              value={detectReaderPreset(read(readerApiBaseAtom))}
+                              options={READER_HTTP_PRESETS.map((p) => ({ value: p.id, label: p.label }))}
+                              onChange={(id) => {
+                                const preset = READER_HTTP_PRESETS.find((p) => p.id === id)
+                                if (preset && preset.apiBase) {
+                                  set(readerApiBaseAtom, preset.apiBase)
+                                  set(readerModelAtom, preset.model)
+                                }
+                              }}
+                            />
+                            <Input
+                              label={m.readerApiBaseLabel}
+                              placeholder="https://api.siliconflow.cn/v1"
+                              value={read(readerApiBaseAtom)}
+                              onChange={(v) => set(readerApiBaseAtom, v)}
+                            />
+                            <Switch
+                              label={m.readerReuseAsrLabel}
+                              checked={read(readerReuseAsrAtom)}
+                              onChange={(checked) => {
+                                set(readerReuseAsrAtom, checked)
+                                void saveReadSettings({ readerReuseAsrKey: checked })
+                              }}
+                            />
+                            <Input
+                              label={read(hasReaderApiKeyAtom) ? m.readerApiKeySaved : m.readerApiKeyLabel}
+                              placeholder={read(hasReaderApiKeyAtom) ? m.asrKeyPlaceholderSaved : 'sk-...'}
+                              value={read(readerApiKeyInputAtom)}
+                              onChange={(v) => set(readerApiKeyInputAtom, v)}
+                              onSubmit={() => void saveReadSettings()}
+                            />
+                          </>
+                        ) : null}
+                        <Row justify="between" align="center">
+                          <Button size="sm" variant="outline" icon="check" onPress={() => void saveReadSettings()}>
+                            {m.btnSaveSettings}
+                          </Button>
+                          {read(settingsSavedTip) ? (
+                            <Text muted size="xs">{read(settingsSavedTip)}</Text>
+                          ) : null}
+                        </Row>
+                      </Stack>
+                    ) : null}
                   </Stack>
                 </Box>
 
@@ -907,17 +1063,42 @@ export default function Panel() {
                     </Tab>
                     <Tab value="digest" label={preview.hasDigest ? m.viewDigestDone : m.viewDigest}>
                       <Box paddingY="sm">
-                        {preview.hasDigest && preview.digestContent ? (
-                          <Box padding="md" radius="md" border="accent" background="accent" maxHeight={460} scroll="y">
-                            <Markdown content={preview.digestContent} />
-                          </Box>
-                        ) : (
-                          <EmptyState
-                            icon="lightbulb"
-                            title={m.noDigestTitle}
-                            description={m.noDigestDesc}
-                          />
-                        )}
+                        <Stack gap="sm">
+                          {read(readerModeAtom) !== 'off' ? (
+                            <Row justify="between" align="center">
+                              <Button
+                                size="sm"
+                                variant={preview.hasDigest ? 'ghost' : 'outline'}
+                                icon="sparkles"
+                                disabled={read(distillingAtom)}
+                                onPress={() => void runDistillCurrent()}
+                              >
+                                {read(distillingAtom)
+                                  ? m.btnDistilling
+                                  : preview.hasDigest
+                                    ? m.btnRedistill
+                                    : m.btnDistillNow}
+                              </Button>
+                              {read(distillingAtom) ? <Spinner label={m.btnDistilling} /> : null}
+                            </Row>
+                          ) : null}
+                          {read(distillTipAtom) ? (
+                            <Callout tone={read(distillTipAtom)?.ok ? 'success' : 'danger'}>
+                              <Text size="xs">{read(distillTipAtom)?.text}</Text>
+                            </Callout>
+                          ) : null}
+                          {preview.hasDigest && preview.digestContent ? (
+                            <Box padding="md" radius="md" border="accent" background="accent" maxHeight={460} scroll="y">
+                              <Markdown content={preview.digestContent} />
+                            </Box>
+                          ) : (
+                            <EmptyState
+                              icon="lightbulb"
+                              title={m.noDigestTitle}
+                              description={m.noDigestDesc}
+                            />
+                          )}
+                        </Stack>
                       </Box>
                     </Tab>
                   </Tabs>

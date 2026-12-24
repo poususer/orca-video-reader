@@ -91,6 +91,11 @@ test("settings persistence, digest reuse, and read strategy follow custom thresh
       asrApiBase: "https://api.siliconflow.cn/v1",
       asrApiKey: "",
       asrModel: "FunAudioLLM/SenseVoiceSmall",
+      readerMode: "off",
+      readerModel: "",
+      readerApiBase: "",
+      readerApiKey: "",
+      readerReuseAsrKey: true,
     });
     const updated = saveUserSettings(tmpDir, {
       readMode: "auto",
