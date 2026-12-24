@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "video-reader",
   "name": "Video Reader",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "license": "MIT",
   "description": "Read YouTube, X, TikTok, Bilibili, Douyin & 1000+ video sites into a searchable local note library with dual-mode ASR and prompt-injection defense.",
   "engines": {

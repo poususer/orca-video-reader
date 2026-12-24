@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import {
   buildQuarantinedReaderInput,
+  listReaderModels,
   parseAndFormatQuarantinedDigest,
   resolveHttpReaderConfig,
   runCliQuarantinedReader,
@@ -194,4 +195,32 @@ test("standalone runtime distill saves untrusted_derived digest end-to-end", asy
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test("listReaderModels fetches OpenAI-compatible /models and falls back to presets cleanly", async () => {
+  const remote = await listReaderModels({
+    mode: "http",
+    settings: { readerApiBase: "http://127.0.0.1:3425/v1" },
+    fetchImpl: async () => ({
+      ok: true,
+      async json() {
+        return { data: [{ id: "qwen-turbo" }, { id: "deepseek-chat" }] };
+      },
+    }),
+  });
+  assert.equal(remote.ok, true);
+  assert.equal(remote.source, "remote");
+  assert.ok(remote.models.includes("qwen-turbo"));
+  assert.ok(remote.models.includes("deepseek-chat"));
+
+  const fallback = await listReaderModels({
+    mode: "http",
+    settings: { readerApiBase: "https://example.invalid/v1" },
+    fetchImpl: async () => {
+      throw new Error("network down");
+    },
+  });
+  assert.equal(fallback.ok, true);
+  assert.equal(fallback.source, "preset");
+  assert.ok(fallback.models.length >= 4);
 });

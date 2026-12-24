@@ -403,3 +403,137 @@ export async function runQuarantinedReader({ settings, id, title, content, fetch
     digest,
   };
 }
+
+async function fetchOpenAiModels(apiBase, apiKey = "", fetchImpl = globalThis.fetch) {
+  const base = String(apiBase || "").trim().replace(/\/+$/, "");
+  if (!base) return [];
+  const url = /\/v\d+$/i.test(base) ? `${base}/models` : `${base}/v1/models`;
+  const headers = {};
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+  const res = await fetchImpl(url, { headers, signal: AbortSignal.timeout(6000) });
+  if (!res.ok) return [];
+  const j = await res.json();
+  const arr = Array.isArray(j?.data) ? j.data : Array.isArray(j?.models) ? j.models : [];
+  return arr
+    .map((x) => (typeof x === "string" ? x : String(x?.id || x?.name || "").trim()))
+    .filter(Boolean);
+}
+
+function dedupeModels(list) {
+  const seen = new Set();
+  const out = [];
+  for (const m of list) {
+    const s = String(m || "").trim();
+    if (!s || seen.has(s)) continue;
+    seen.add(s);
+    out.push(s);
+  }
+  return out;
+}
+
+export async function listReaderModels({ mode, settings = {}, fetchImpl = globalThis.fetch, clis = null } = {}) {
+  const activeMode = READER_MODES.includes(mode) ? mode : settings?.readerMode || "off";
+  if (activeMode === "off") return { ok: true, source: "none", models: [] };
+
+  if (activeMode === "http") {
+    const cfg = resolveHttpReaderConfig(settings);
+    try {
+      const remote = await fetchOpenAiModels(cfg.apiBase, cfg.apiKey, fetchImpl);
+      if (remote.length > 0) {
+        return { ok: true, source: "remote", models: dedupeModels([cfg.model, ...remote]).slice(0, 80) };
+      }
+    } catch {
+      // fall through to curated fallback
+    }
+    return {
+      ok: true,
+      source: "preset",
+      models: dedupeModels([
+        cfg.model,
+        READER_HTTP_PRESETS.siliconflow.model,
+        READER_HTTP_PRESETS.dashscope.model,
+        READER_HTTP_PRESETS.deepseek.model,
+        READER_HTTP_PRESETS.openai.model,
+        READER_HTTP_PRESETS.ollama.model,
+      ]),
+    };
+  }
+
+  if (activeMode === "cli_codex") {
+    const found = [];
+    try {
+      const cfgPath = path.join(os.homedir(), ".codex", "config.toml");
+      if (fs.existsSync(cfgPath)) {
+        const raw = fs.readFileSync(cfgPath, "utf8");
+        const modelMatch = raw.match(/^\s*model\s*=\s*"([^"]+)"/m);
+        if (modelMatch) found.push(modelMatch[1]);
+        const baseMatch = raw.match(/^\s*base_url\s*=\s*"([^"]+)"/m);
+        if (baseMatch && /^https?:\/\/(127\.0\.0\.1|localhost)/i.test(baseMatch[1])) {
+          const localModels = await fetchOpenAiModels(baseMatch[1], "", fetchImpl).catch(() => []);
+          found.push(...localModels);
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return {
+      ok: true,
+      source: found.length ? "local-config" : "preset",
+      models: dedupeModels([...found, "gpt-5.4-mini", "gpt-4.1-mini", "o4-mini"]).slice(0, 80),
+    };
+  }
+
+  if (activeMode === "cli_claude") {
+    const found = [];
+    try {
+      const cfgPath = path.join(os.homedir(), ".claude", "settings.json");
+      if (fs.existsSync(cfgPath)) {
+        const j = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
+        if (j?.model) found.push(j.model);
+        const baseUrl = j?.env?.ANTHROPIC_BASE_URL;
+        if (baseUrl && /^https?:\/\/(127\.0\.0\.1|localhost)/i.test(baseUrl)) {
+          const localModels = await fetchOpenAiModels(baseUrl, "", fetchImpl).catch(() => []);
+          found.push(...localModels);
+        }
+        const caps = String(j?.env?.CLAUDE_CODE_MODEL_CAPABILITIES || "");
+        for (const seg of caps.split(";")) {
+          const id = seg.split("=")[0]?.trim();
+          if (id) found.push(id);
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return {
+      ok: true,
+      source: found.length ? "local-config" : "preset",
+      models: dedupeModels([...found, "claude-haiku-4-5", "claude-sonnet-4-6"]).slice(0, 80),
+    };
+  }
+
+  // cli_agy
+  const found = [];
+  try {
+    const detected = clis || detectReaderClis();
+    if (detected?.agy?.ready && detected.agy.path) {
+      const out = execFileSync(detected.agy.path, ["models"], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        timeout: 6000,
+      });
+      for (const line of String(out || "").split(/\r?\n/)) {
+        const m = line.trim().match(/^([a-zA-Z0-9._/-]{3,60})\b/);
+        if (m && !/^(Model|Name|Fetching|Available|ID|---)/i.test(m[1])) {
+          found.push(m[1]);
+        }
+      }
+    }
+  } catch {
+    // fallback cleanly without blocking UI
+  }
+  return {
+    ok: true,
+    source: found.length ? "cli" : "preset",
+    models: dedupeModels([...found, "flash_lite", "flash", "pro"]).slice(0, 80),
+  };
+}

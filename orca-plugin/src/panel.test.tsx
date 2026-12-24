@@ -282,9 +282,94 @@ test('settings tab: supports one-click MCP bot registration and on-demand offlin
   await homeView.unmount()
 
   const settingsView = await mount(panel, { host, persisted: { plugin: { tab: 'auth' } } })
-  await settingsView.press({ type: 'Button', text: '按需下载离线模型（~240MB）' })
+  await settingsView.press({ type: 'Button', text: '下载离线模型（~240MB）' })
   assert.equal(installCalled, true)
   assert.deepEqual(settingsView.errors, [])
   assert.deepEqual(settingsView.warnings, [])
   await settingsView.unmount()
+})
+
+test('reader model selector: fetches models on demand and renders Select with zero warnings', async () => {
+  let savedModel = ''
+  const host = mockHost({
+    requests: {
+      'status.get': () => ({
+        hasBiliCookie: false,
+        biliUname: '',
+        biliMid: '',
+        ffmpegReady: true,
+        ytDlpReady: true,
+        asrLocalReady: true,
+        asrCloudReady: false,
+        textlibRoot: '/tmp/textlib',
+        itemCount: 0,
+        bridgeFallbackUrl: '',
+        readerClis: {
+          codex: { ready: true, bin: 'codex' },
+          agy: { ready: false, bin: '' },
+          claude: { ready: false, bin: '' }
+        },
+        settings: {
+          uiLanguage: 'zh',
+          readMode: 'auto',
+          workerThresholdChars: 5000,
+          douyinMatchBilibili: true,
+          fetchComments: false,
+          fetchDanmaku: false,
+          asrMode: 'auto',
+          asrApiBase: 'https://api.siliconflow.cn/v1',
+          asrModel: 'FunAudioLLM/SenseVoiceSmall',
+          hasAsrApiKey: false,
+          readerMode: 'cli_codex',
+          readerModel: '',
+          readerApiBase: '',
+          readerReuseAsrKey: true,
+          hasReaderApiKey: false
+        }
+      }),
+      'library.list': () => ({ items: [] }),
+      'reader.listModels': () => ({
+        ok: true,
+        source: 'local-config',
+        models: ['gpt-5.4-mini', 'codex/gpt-6-luna'],
+        message: '已获取 2 个模型'
+      }),
+      'settings.update': (patch: any) => {
+        savedModel = patch?.readerModel ?? ''
+        return {
+          ok: true,
+          settings: {
+            uiLanguage: 'zh',
+            readMode: 'auto',
+            workerThresholdChars: 5000,
+            douyinMatchBilibili: true,
+            fetchComments: false,
+            fetchDanmaku: false,
+            asrMode: 'auto',
+            asrApiBase: 'https://api.siliconflow.cn/v1',
+            asrModel: 'FunAudioLLM/SenseVoiceSmall',
+            hasAsrApiKey: false,
+            readerMode: 'cli_codex',
+            readerModel: savedModel,
+            readerApiBase: '',
+            readerReuseAsrKey: true,
+            hasReaderApiKey: false
+          }
+        }
+      }
+    }
+  })
+  const view = await mount(panel, { host, persisted: { plugin: { tab: 'fetch' } } })
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  await view.press({ type: 'Button', text: '获取模型列表' })
+  assert.ok(view.find({ type: 'Text', text: '已获取 2 个模型' }))
+  const modelSelect = view.find({ type: 'Select', label: '阅读脑模型' })
+  assert.ok(modelSelect)
+  const opts = (modelSelect.props.options as Array<{ value: string; label: string }>) || []
+  assert.ok(opts.some((o) => o.value === 'gpt-5.4-mini'))
+  assert.ok(opts.some((o) => o.value === 'codex/gpt-6-luna'))
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  await view.unmount()
 })
