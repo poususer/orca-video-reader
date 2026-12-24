@@ -373,3 +373,59 @@ test('reader model selector: fetches models on demand and renders Select with ze
   assert.deepEqual(view.warnings, [])
   await view.unmount()
 })
+
+test('home safety notice and settings ASR model Select fetch cleanly with zero warnings', async () => {
+  const host = mockHost({
+    requests: {
+      'status.get': () => ({
+        hasBiliCookie: false,
+        biliUname: '',
+        biliMid: '',
+        ffmpegReady: true,
+        ytDlpReady: true,
+        asrLocalReady: true,
+        asrCloudReady: true,
+        textlibRoot: '/tmp/textlib',
+        itemCount: 0,
+        bridgeFallbackUrl: '',
+        settings: {
+          uiLanguage: 'zh',
+          readMode: 'auto',
+          workerThresholdChars: 5000,
+          douyinMatchBilibili: true,
+          fetchComments: false,
+          fetchDanmaku: false,
+          asrMode: 'auto',
+          asrProvider: 'openai',
+          asrApiBase: 'https://api.siliconflow.cn/v1',
+          asrModel: 'FunAudioLLM/SenseVoiceSmall',
+          hasAsrApiKey: true
+        }
+      }),
+      'library.list': () => ({ items: [] }),
+      'asr.listModels': () => ({
+        ok: true,
+        source: 'remote',
+        models: ['FunAudioLLM/SenseVoiceSmall', 'Qwen/Qwen3-ASR-1.7B'],
+        message: '已获取 2 个模型'
+      })
+    }
+  })
+
+  const homeView = await mount(panel, { host, persisted: { plugin: { tab: 'fetch' } } })
+  assert.ok(homeView.find({ type: 'Callout', text: /知识抽取/ }))
+  assert.deepEqual(homeView.errors, [])
+  assert.deepEqual(homeView.warnings, [])
+  await homeView.unmount()
+
+  const settingsView = await mount(panel, { host, persisted: { plugin: { tab: 'auth' } } })
+  await settingsView.press({ type: 'Button', text: '获取模型列表' })
+  assert.ok(settingsView.find({ type: 'Text', text: '已获取 2 个模型' }))
+  const asrSelect = settingsView.find({ type: 'Select', label: '转写模型' })
+  assert.ok(asrSelect)
+  const opts = (asrSelect.props.options as Array<{ value: string; label: string }>) || []
+  assert.ok(opts.some((o) => o.value === 'Qwen/Qwen3-ASR-1.7B'))
+  assert.deepEqual(settingsView.errors, [])
+  assert.deepEqual(settingsView.warnings, [])
+  await settingsView.unmount()
+})

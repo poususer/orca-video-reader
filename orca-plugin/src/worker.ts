@@ -309,6 +309,25 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   })
 
+  orca.panels.handle('asr.listModels', async (input) => {
+    try {
+      const rt = getRuntime()
+      const res = await rt.listAsrModels({
+        asrProvider: input?.asrProvider,
+        asrApiBase: input?.asrApiBase,
+        asrApiKey: input?.asrApiKey
+      })
+      return {
+        ok: true,
+        source: res.source,
+        models: res.models,
+        message: `已获取 ${res.models.length} 个模型`
+      }
+    } catch (e: any) {
+      return { ok: false, models: [], message: e?.message || '获取语音模型列表失败' }
+    }
+  })
+
   orca.panels.handle('bili.qrStart', async () => {
     try {
       const qr = await createBiliQrLogin()

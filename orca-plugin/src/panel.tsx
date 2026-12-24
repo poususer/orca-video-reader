@@ -93,14 +93,94 @@ const douyinMatchAtom = atom(true)
 const fetchCommentsAtom = atom(false)
 const fetchDanmakuAtom = atom(false)
 const ASR_PRESETS = [
-  { id: 'siliconflow', provider: 'openai', label: '硅基流动 SiliconFlow（免费 · SenseVoiceSmall）', apiBase: 'https://api.siliconflow.cn/v1', model: 'FunAudioLLM/SenseVoiceSmall', keyHint: '粘贴 API Key（如 sk-... / pk-...）' },
-  { id: 'dashscope', provider: 'dashscope', label: '阿里云百炼 DashScope（qwen3-asr-flash · 中文强）', apiBase: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen3-asr-flash', keyHint: '粘贴 DashScope API Key（sk-...）' },
-  { id: 'volcengine', provider: 'volcengine', label: '火山引擎豆包 ASR 极速版（中文口音/术语强）', apiBase: 'https://openspeech.bytedance.com/api/v3/auc/bigmodel/recognize/flash', model: 'volc.bigasr.auc_turbo', keyHint: '格式：AppID:AccessToken' },
-  { id: 'deepgram', provider: 'deepgram', label: 'Deepgram（nova-3 · 注册送 $200 额度）', apiBase: 'https://api.deepgram.com/v1', model: 'nova-3', keyHint: '粘贴 Deepgram API Key' },
-  { id: 'groq', provider: 'openai', label: 'Groq（高免费额度 · whisper-large-v3-turbo）', apiBase: 'https://api.groq.com/openai/v1', model: 'whisper-large-v3-turbo', keyHint: '粘贴 Groq API Key（gsk_...）' },
-  { id: 'openai', provider: 'openai', label: 'OpenAI 官方（gpt-4o-mini-transcribe）', apiBase: 'https://api.openai.com/v1', model: 'gpt-4o-mini-transcribe', keyHint: '粘贴 OpenAI API Key（sk-...）' },
-  { id: 'fireworks', provider: 'openai', label: 'Fireworks AI（whisper-v3-turbo）', apiBase: 'https://audio-turbo.us-virginia-1.direct.fireworks.ai/v1', model: 'whisper-v3-turbo', keyHint: '粘贴 Fireworks API Key' },
-  { id: 'custom', provider: 'openai', label: '自定义 OpenAI 兼容接口', apiBase: '', model: '', keyHint: '粘贴 API Key' }
+  {
+    id: 'siliconflow',
+    provider: 'openai' as const,
+    labelZh: '硅基流动 SiliconFlow',
+    labelEn: 'SiliconFlow',
+    apiBase: 'https://api.siliconflow.cn/v1',
+    model: 'FunAudioLLM/SenseVoiceSmall',
+    models: ['FunAudioLLM/SenseVoiceSmall', 'TeleAI/TeleSpeechASR'],
+    keyHintZh: '粘贴 API Key（sk-...）',
+    keyHintEn: 'API Key (sk-...)'
+  },
+  {
+    id: 'dashscope',
+    provider: 'dashscope' as const,
+    labelZh: '阿里云百炼 DashScope',
+    labelEn: 'Alibaba DashScope',
+    apiBase: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    model: 'qwen3-asr-flash',
+    models: ['qwen3-asr-flash', 'paraformer-v2', 'paraformer-realtime-v2'],
+    keyHintZh: '粘贴 DashScope API Key（sk-...）',
+    keyHintEn: 'DashScope API Key (sk-...)'
+  },
+  {
+    id: 'volcengine',
+    provider: 'volcengine' as const,
+    labelZh: '火山引擎豆包 ASR',
+    labelEn: 'Volcengine Doubao ASR',
+    apiBase: 'https://openspeech.bytedance.com/api/v3/auc/bigmodel/recognize/flash',
+    model: 'volc.bigasr.auc_turbo',
+    models: ['volc.bigasr.auc_turbo', 'volc.bigasr.auc'],
+    keyHintZh: '格式：AppID:AccessToken',
+    keyHintEn: 'Format: AppID:AccessToken'
+  },
+  {
+    id: 'deepgram',
+    provider: 'deepgram' as const,
+    labelZh: 'Deepgram',
+    labelEn: 'Deepgram',
+    apiBase: 'https://api.deepgram.com/v1',
+    model: 'nova-3',
+    models: ['nova-3', 'nova-2', 'whisper-large'],
+    keyHintZh: '粘贴 Deepgram API Key',
+    keyHintEn: 'Deepgram API Key'
+  },
+  {
+    id: 'groq',
+    provider: 'openai' as const,
+    labelZh: 'Groq',
+    labelEn: 'Groq',
+    apiBase: 'https://api.groq.com/openai/v1',
+    model: 'whisper-large-v3-turbo',
+    models: ['whisper-large-v3-turbo', 'whisper-large-v3', 'distil-whisper-large-v3-en'],
+    keyHintZh: '粘贴 Groq API Key（gsk_...）',
+    keyHintEn: 'Groq API Key (gsk_...)'
+  },
+  {
+    id: 'openai',
+    provider: 'openai' as const,
+    labelZh: 'OpenAI',
+    labelEn: 'OpenAI',
+    apiBase: 'https://api.openai.com/v1',
+    model: 'gpt-4o-mini-transcribe',
+    models: ['gpt-4o-mini-transcribe', 'gpt-4o-transcribe', 'whisper-1'],
+    keyHintZh: '粘贴 OpenAI API Key（sk-...）',
+    keyHintEn: 'OpenAI API Key (sk-...)'
+  },
+  {
+    id: 'fireworks',
+    provider: 'openai' as const,
+    labelZh: 'Fireworks AI',
+    labelEn: 'Fireworks AI',
+    apiBase: 'https://audio-turbo.us-virginia-1.direct.fireworks.ai/v1',
+    model: 'whisper-v3-turbo',
+    models: ['whisper-v3-turbo', 'whisper-v3'],
+    keyHintZh: '粘贴 Fireworks API Key',
+    keyHintEn: 'Fireworks API Key'
+  },
+  {
+    id: 'custom',
+    provider: 'openai' as const,
+    labelZh: '自定义接口',
+    labelEn: 'Custom API',
+    apiBase: '',
+    model: '',
+    models: ['whisper-1', 'FunAudioLLM/SenseVoiceSmall'],
+    keyHintZh: '粘贴 API Key',
+    keyHintEn: 'API Key'
+  }
 ] as const
 
 function detectAsrPreset(apiBase: string): string {
@@ -110,12 +190,12 @@ function detectAsrPreset(apiBase: string): string {
 }
 
 const READER_HTTP_PRESETS = [
-  { id: 'siliconflow', label: '硅基流动 SiliconFlow（免费 Qwen2.5-7B）', apiBase: 'https://api.siliconflow.cn/v1', model: 'Qwen/Qwen2.5-7B-Instruct' },
-  { id: 'dashscope', label: '阿里云百炼 DashScope（qwen-turbo · 极速）', apiBase: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-turbo' },
-  { id: 'deepseek', label: 'DeepSeek 官方（deepseek-chat）', apiBase: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
-  { id: 'openai', label: 'OpenAI 官方（gpt-4o-mini）', apiBase: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
-  { id: 'ollama', label: '本机 Ollama / 本地反代（免 Key）', apiBase: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b' },
-  { id: 'custom', label: '自定义 OpenAI 兼容接口', apiBase: '', model: '' }
+  { id: 'siliconflow', labelZh: '硅基流动 SiliconFlow', labelEn: 'SiliconFlow', apiBase: 'https://api.siliconflow.cn/v1', model: 'Qwen/Qwen2.5-7B-Instruct' },
+  { id: 'dashscope', labelZh: '阿里云百炼 DashScope', labelEn: 'Alibaba DashScope', apiBase: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-turbo' },
+  { id: 'deepseek', labelZh: 'DeepSeek', labelEn: 'DeepSeek', apiBase: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+  { id: 'openai', labelZh: 'OpenAI', labelEn: 'OpenAI', apiBase: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+  { id: 'ollama', labelZh: '本机 Ollama', labelEn: 'Local Ollama', apiBase: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b' },
+  { id: 'custom', labelZh: '自定义接口', labelEn: 'Custom API', apiBase: '', model: '' }
 ] as const
 
 function detectReaderPreset(apiBase: string): string {
@@ -128,6 +208,9 @@ const asrModeAtom = atom<'auto' | 'cloud' | 'local'>('auto')
 const asrProviderAtom = atom<'openai' | 'dashscope' | 'deepgram' | 'volcengine'>('openai')
 const asrApiBaseAtom = atom('https://api.siliconflow.cn/v1')
 const asrModelAtom = atom('FunAudioLLM/SenseVoiceSmall')
+const asrModelsAtom = atom<string[]>([])
+const asrModelsBusyAtom = atom(false)
+const asrModelsTipAtom = atom('')
 const asrApiKeyInputAtom = atom('')
 const hasAsrApiKeyAtom = atom(false)
 const readerModeAtom = atom<ReaderMode>('off')
@@ -231,6 +314,7 @@ async function saveReadSettings(patchOverride?: {
   fetchComments?: boolean
   fetchDanmaku?: boolean
   asrMode?: 'auto' | 'cloud' | 'local'
+  asrModel?: string
   readerMode?: ReaderMode
   readerModel?: string
   readerReuseAsrKey?: boolean
@@ -241,6 +325,7 @@ async function saveReadSettings(patchOverride?: {
   const comments = patchOverride?.fetchComments ?? read(fetchCommentsAtom)
   const danmaku = patchOverride?.fetchDanmaku ?? read(fetchDanmakuAtom)
   const asrMode = patchOverride?.asrMode ?? read(asrModeAtom)
+  const asrModel = patchOverride?.asrModel ?? read(asrModelAtom)
   const readerMode = patchOverride?.readerMode ?? read(readerModeAtom)
   const readerModel = patchOverride?.readerModel ?? read(readerModelAtom)
   const readerReuseAsrKey = patchOverride?.readerReuseAsrKey ?? read(readerReuseAsrAtom)
@@ -256,7 +341,7 @@ async function saveReadSettings(patchOverride?: {
     asrMode,
     asrProvider: read(asrProviderAtom),
     asrApiBase: read(asrApiBaseAtom).trim(),
-    asrModel: read(asrModelAtom).trim(),
+    asrModel: asrModel.trim(),
     readerMode,
     readerModel: readerModel.trim(),
     readerApiBase: read(readerApiBaseAtom).trim(),
@@ -325,6 +410,31 @@ async function fetchReaderModels(modeOverride?: ReaderMode): Promise<void> {
     set(readerModelsTipAtom, e?.message || '获取失败')
   } finally {
     set(readerModelsBusyAtom, false)
+  }
+}
+
+async function fetchAsrModels(): Promise<void> {
+  set(asrModelsBusyAtom, true)
+  set(asrModelsTipAtom, '')
+  try {
+    const payload: { asrProvider?: string; asrApiBase?: string; asrApiKey?: string } = {
+      asrProvider: read(asrProviderAtom)
+    }
+    const apiBase = read(asrApiBaseAtom).trim()
+    if (apiBase) payload.asrApiBase = apiBase
+    const apiKey = read(asrApiKeyInputAtom).trim()
+    if (apiKey) payload.asrApiKey = apiKey
+    const res = await plugin.request('asr.listModels', payload)
+    if (res.ok) {
+      set(asrModelsAtom, res.models || [])
+      set(asrModelsTipAtom, res.message || '')
+    } else {
+      set(asrModelsTipAtom, res.message || '获取失败')
+    }
+  } catch (e: any) {
+    set(asrModelsTipAtom, e?.message || '获取失败')
+  } finally {
+    set(asrModelsBusyAtom, false)
   }
 }
 
@@ -945,7 +1055,10 @@ export default function Panel() {
                             <Select
                               label={m.readerHttpPresetLabel}
                               value={detectReaderPreset(read(readerApiBaseAtom))}
-                              options={READER_HTTP_PRESETS.map((p) => ({ value: p.id, label: p.label }))}
+                              options={READER_HTTP_PRESETS.map((p) => ({
+                                value: p.id,
+                                label: lang === 'en' ? p.labelEn : p.labelZh
+                              }))}
                               onChange={(id) => {
                                 const preset = READER_HTTP_PRESETS.find((p) => p.id === id)
                                 if (preset && preset.apiBase) {
@@ -1020,6 +1133,9 @@ export default function Panel() {
                         ) : null}
                       </Stack>
                     ) : null}
+                    <Callout tone="neutral" icon="info" title={m.safetyNoticeTitle}>
+                      <Text size="xs">{m.safetyNoticeDesc}</Text>
+                    </Callout>
                   </Stack>
                 </Box>
 
@@ -1316,11 +1432,16 @@ export default function Panel() {
                     <Select
                       label={m.asrPresetLabel}
                       value={detectAsrPreset(read(asrApiBaseAtom))}
-                      options={ASR_PRESETS.map((p) => ({ value: p.id, label: p.label }))}
+                      options={ASR_PRESETS.map((p) => ({
+                        value: p.id,
+                        label: lang === 'en' ? p.labelEn : p.labelZh
+                      }))}
                       onChange={(id) => {
                         const preset = ASR_PRESETS.find((p) => p.id === id)
                         if (preset) {
                           set(asrProviderAtom, preset.provider)
+                          set(asrModelsAtom, [...preset.models])
+                          set(asrModelsTipAtom, '')
                           if (preset.apiBase) {
                             set(asrApiBaseAtom, preset.apiBase)
                             set(asrModelAtom, preset.model)
@@ -1334,18 +1455,51 @@ export default function Panel() {
                       value={read(asrApiBaseAtom)}
                       onChange={(v) => set(asrApiBaseAtom, v)}
                     />
-                    <Input
-                      label={m.asrModelLabel}
-                      placeholder="FunAudioLLM/SenseVoiceSmall"
-                      value={read(asrModelAtom)}
-                      onChange={(v) => set(asrModelAtom, v)}
-                    />
+                    <Row justify="between" align="center" wrap>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        icon="refresh"
+                        disabled={read(asrModelsBusyAtom)}
+                        onPress={() => fetchAsrModels()}
+                      >
+                        {read(asrModelsBusyAtom) ? m.btnFetchingModels : m.btnFetchModels}
+                      </Button>
+                      {read(asrModelsTipAtom) ? (
+                        <Text size="xs" muted>{read(asrModelsTipAtom)}</Text>
+                      ) : null}
+                    </Row>
+                    {(() => {
+                      const activeAsrPreset = ASR_PRESETS.find((p) => p.id === detectAsrPreset(read(asrApiBaseAtom)))
+                      const asrModelChoices = Array.from(
+                        new Set([
+                          read(asrModelAtom),
+                          ...(activeAsrPreset?.models || []),
+                          ...read(asrModelsAtom)
+                        ].filter(Boolean))
+                      )
+                      const selectedAsrModel = read(asrModelAtom) || asrModelChoices[0] || 'FunAudioLLM/SenseVoiceSmall'
+                      return (
+                        <Select
+                          label={m.asrModelLabel}
+                          value={selectedAsrModel}
+                          options={asrModelChoices.map((id) => ({ value: id, label: id }))}
+                          onChange={(v) => {
+                            set(asrModelAtom, v)
+                            void saveReadSettings({ asrModel: v })
+                          }}
+                        />
+                      )
+                    })()}
                     <Input
                       label={read(hasAsrApiKeyAtom) ? m.asrKeyConfigured : m.asrKeyOptional}
                       placeholder={
                         read(hasAsrApiKeyAtom)
                           ? m.asrKeyPlaceholderSaved
-                          : (ASR_PRESETS.find((p) => p.id === detectAsrPreset(read(asrApiBaseAtom)))?.keyHint || 'Paste API Key')
+                          : (() => {
+                              const p = ASR_PRESETS.find((item) => item.id === detectAsrPreset(read(asrApiBaseAtom)))
+                              return p ? (lang === 'en' ? p.keyHintEn : p.keyHintZh) : 'API Key'
+                            })()
                       }
                       value={read(asrApiKeyInputAtom)}
                       onChange={(v) => set(asrApiKeyInputAtom, v)}

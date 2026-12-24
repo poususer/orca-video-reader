@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { createCache } from "../core/cache.js";
 import { createEngine, normalizeInput } from "../core/engine.js";
 import { scanInjection } from "../core/guard.js";
-import { createAsrService } from "./asr.js";
+import { createAsrService, listAsrModels } from "./asr.js";
 import { defaultBiliSessionPath, loadSavedBiliSession } from "./bili-auth.js";
 import {
   buildReadStrategy,
@@ -436,6 +436,14 @@ export function createStandaloneRuntime(overrides = {}) {
     distill,
     listReaderModels: (opts = {}) =>
       listReaderModels({ mode: opts.mode, settings: { ...loadUserSettings(dataRoot), ...(opts.settingsPatch || {}) } }),
+    listAsrModels: (opts = {}) => {
+      const st = loadUserSettings(dataRoot);
+      return listAsrModels({
+        provider: opts.asrProvider || st.asrProvider || "",
+        apiBase: opts.asrApiBase !== undefined ? opts.asrApiBase : st.asrApiBase || "",
+        apiKey: opts.asrApiKey || st.asrApiKey || "",
+      });
+    },
     cleanMarkdown: (raw, sourceType, opts) => cleanTranscriptMarkdown(raw, sourceType, opts),
     dedupe: () => dedupeTextlib(engine.textlib),
     understand,
