@@ -366,3 +366,79 @@ export function createAsrService({ dataRoot, getSettings, pythonPath = "", model
 
   return { recognize, status };
 }
+
+function presetAsrModelsFor(provider, apiBase = "") {
+  const base = String(apiBase || "").toLowerCase();
+  if (provider === "dashscope" || base.includes("dashscope.aliyuncs.com")) {
+    return ["qwen3-asr-flash", "paraformer-v2", "paraformer-realtime-v2"];
+  }
+  if (provider === "volcengine" || base.includes("openspeech.bytedance.com")) {
+    return ["volc.bigasr.auc_turbo", "volc.bigasr.auc"];
+  }
+  if (provider === "deepgram" || base.includes("api.deepgram.com")) {
+    return ["nova-3", "nova-2", "whisper-large"];
+  }
+  if (base.includes("siliconflow.cn")) {
+    return ["FunAudioLLM/SenseVoiceSmall", "TeleAI/TeleSpeechASR"];
+  }
+  if (base.includes("groq.com")) {
+    return ["whisper-large-v3-turbo", "whisper-large-v3", "distil-whisper-large-v3-en"];
+  }
+  if (base.includes("api.openai.com")) {
+    return ["gpt-4o-mini-transcribe", "gpt-4o-transcribe", "whisper-1"];
+  }
+  if (base.includes("fireworks.ai")) {
+    return ["whisper-v3-turbo", "whisper-v3"];
+  }
+  return ["FunAudioLLM/SenseVoiceSmall", "whisper-1", "whisper-large-v3-turbo"];
+}
+
+function isLikelyAsrModelId(id) {
+  const s = String(id || "").toLowerCase();
+  if (!s) return false;
+  if (/cosyvoice|tts|embed|rerank|image|kolors|flux|video|wan\d/i.test(s)) return false;
+  return /asr|whisper|sensevoice|transcrib|paraformer|speech|stt|audio/i.test(s);
+}
+
+/**
+ * List available ASR models for the chosen provider / endpoint.
+ * OpenAI-compatible & DashScope endpoints query GET <apiBase>/models and filter for ASR models
+ * (falling back to all returned IDs for custom proxies, or preset lists on failure).
+ */
+export async function listAsrModels({ provider = "", apiBase = "", apiKey = "", fetchImpl = fetch } = {}) {
+  const resolvedProvider = inferAsrProvider({ asrProvider: provider, asrApiBase: apiBase });
+  const base = String(apiBase || process.env.ASR_API_BASE || "").trim().replace(/\/+$/, "");
+  const key = String(apiKey || process.env.ASR_API_KEY || "").trim();
+  const presets = presetAsrModelsFor(resolvedProvider, base);
+
+  if (resolvedProvider === "deepgram" || resolvedProvider === "volcengine" || !base) {
+    return { source: "preset", models: presets };
+  }
+
+  try {
+    const headers = {};
+    if (key) headers.Authorization = `Bearer ${key}`;
+    const res = await fetchImpl(`${base}/models`, {
+      method: "GET",
+      headers,
+      signal: AbortSignal.timeout(8000),
+    });
+    if (res.ok) {
+      const json = await res.json();
+      const raw = Array.isArray(json?.data) ? json.data : Array.isArray(json?.models) ? json.models : [];
+      const allIds = raw
+        .map((m) => (typeof m === "string" ? m : String(m?.id || m?.name || "").trim()))
+        .filter(Boolean);
+      const asrOnly = allIds.filter(isLikelyAsrModelId);
+      if (asrOnly.length > 0) {
+        return { source: "remote", models: Array.from(new Set([...presets, ...asrOnly])).slice(0, 60) };
+      }
+      if (allIds.length > 0) {
+        return { source: "remote", models: Array.from(new Set([...presets, ...allIds])).slice(0, 60) };
+      }
+    }
+  } catch {
+    // fall through to curated preset list
+  }
+  return { source: "preset", models: presets };
+}

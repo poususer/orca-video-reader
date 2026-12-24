@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { inferAsrProvider, recognizeViaCloud } from "../src/runtime/asr.js";
+import { inferAsrProvider, listAsrModels, recognizeViaCloud } from "../src/runtime/asr.js";
 
 const FAKE_WAV = Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(60, 1)]);
 
@@ -108,4 +108,34 @@ test("recognizeViaCloud handles Volcengine Doubao Flash ASR headers and rejects 
   assert.equal(seen.headers["X-Api-Access-Key"], "tok456");
   assert.equal(seen.headers["X-Api-Resource-Id"], "volc.bigasr.auc_turbo");
   assert.ok(seen.body.audio.data.length > 10);
+});
+
+test("listAsrModels filters remote ASR models and falls back to presets cleanly", async () => {
+  const remoteRes = await listAsrModels({
+    provider: "openai",
+    apiBase: "https://api.siliconflow.cn/v1",
+    apiKey: "sk-test",
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          data: [
+            { id: "Qwen/Qwen2.5-7B-Instruct" },
+            { id: "FunAudioLLM/SenseVoiceSmall" },
+            { id: "Qwen/Qwen3-ASR-1.7B" },
+            { id: "FunAudioLLM/CosyVoice2-0.5B" },
+            { id: "BAAI/bge-m3" },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      ),
+  });
+  assert.equal(remoteRes.source, "remote");
+  assert.ok(remoteRes.models.includes("FunAudioLLM/SenseVoiceSmall"));
+  assert.ok(remoteRes.models.includes("Qwen/Qwen3-ASR-1.7B"));
+  assert.ok(!remoteRes.models.includes("FunAudioLLM/CosyVoice2-0.5B"));
+  assert.ok(!remoteRes.models.includes("BAAI/bge-m3"));
+
+  const dgRes = await listAsrModels({ provider: "deepgram", apiBase: "https://api.deepgram.com/v1" });
+  assert.equal(dgRes.source, "preset");
+  assert.ok(dgRes.models.includes("nova-3"));
 });
