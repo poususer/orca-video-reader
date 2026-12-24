@@ -19,7 +19,12 @@ const CONTROL_RE = /[\x00-\x08\x0E-\x1F\x7F-\x84\x86-\x9F]/g;
 // Unusual line breaks normalized to \n
 const LINEBREAK_RE = /\r\n|\r|[\u2028\u2029\u0085\x0B\x0C]/g;
 
-/** Bounded multi-pass linear O(n) HTML comment stripper (prevents <!<!-- x -->-- ... --> reassembly, ReDoS-safe) */
+/**
+ * Bounded multi-pass linear O(n) HTML comment stripper + fallback neutralization:
+ * - Strips 1–5 layers of nested/reassembled comments cleanly (e.g. <!<!-- x -->-- ... -->)
+ * - If >5 adversarial nesting layers still leave "<!--", neutralizes all remaining "<!--" / "-->"
+ *   in a single O(n) pass so arbitrary-depth comment bombs can NEVER survive or trigger DoS.
+ */
 function stripHtmlCommentsLinear(input) {
   let text = input;
   let stripped = false;
@@ -45,6 +50,11 @@ function stripHtmlCommentsLinear(input) {
     if (!passStripped) break;
     stripped = true;
     text = out;
+  }
+  // Fallback for >5-layer adversarial comment bombs: neutralize any surviving comment openers/closers
+  if (text.includes("<!--")) {
+    stripped = true;
+    text = text.replaceAll("<!--", "‹!--").replaceAll("-->", "--›");
   }
   return { text, stripped };
 }

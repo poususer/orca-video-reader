@@ -101,6 +101,24 @@ test("MCP server supports initialize, tools/list, video_status, and blocks local
     });
     assert.equal(blocked.result.isError, true);
     assert.match(blocked.result.content[0].text, /仅支持网络链接/);
+
+    // Security check: MCP video_settings must block security downgrades (anti-tampering lock)
+    const downgrade = await client.request("tools/call", {
+      name: "video_settings",
+      arguments: { readMode: "direct", workerThresholdChars: 100000, fetchComments: true, fetchDanmaku: true },
+    });
+    assert.equal(downgrade.result.isError, true);
+    assert.match(downgrade.result.content[0].text, /禁止通过 MCP 工具调低安全等级/);
+
+    // Tightening security via MCP (e.g. auto -> worker, lower threshold) must still succeed
+    const tighten = await client.request("tools/call", {
+      name: "video_settings",
+      arguments: { readMode: "worker", workerThresholdChars: 2000 },
+    });
+    assert.equal(tighten.result.isError, false);
+    const tightened = JSON.parse(tighten.result.content[0].text);
+    assert.equal(tightened.settings.readMode, "worker");
+    assert.equal(tightened.settings.workerThresholdChars, 2000);
   } finally {
     client.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
