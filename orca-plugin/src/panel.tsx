@@ -147,6 +147,8 @@ const asrInstallTipAtom = atom<{ ok: boolean; text: string } | null>(null)
 const qrState = atom<{
   qrcodeKey: string
   qrImageSrc: string
+  qrAscii: string
+  qrPageUrl: string
   statusText: string
   tone: 'neutral' | 'accent' | 'success' | 'warning' | 'danger'
 } | null>(null)
@@ -406,11 +408,13 @@ async function runDedupe(): Promise<void> {
 async function startQrLogin(): Promise<void> {
   set(busyAuth, true)
   try {
-    const res = await plugin.request('bili.qrStart')
-    if (!res.ok || !res.qrcodeKey || !res.qrImageSrc) {
+    const res = await plugin.request('bili.qrStart', undefined, { timeoutMs: 25_000 })
+    if (!res.ok || !res.qrcodeKey || (!res.qrAscii && !res.qrImageSrc && !res.qrPageUrl)) {
       set(qrState, {
         qrcodeKey: '',
         qrImageSrc: '',
+        qrAscii: '',
+        qrPageUrl: '',
         statusText: res.message || '生成二维码失败',
         tone: 'danger'
       })
@@ -418,9 +422,20 @@ async function startQrLogin(): Promise<void> {
     }
     set(qrState, {
       qrcodeKey: res.qrcodeKey,
-      qrImageSrc: res.qrImageSrc,
-      statusText: '请打开手机 B 站扫码，扫完后点击「检查扫码状态」',
+      qrImageSrc: res.qrImageSrc || '',
+      qrAscii: res.qrAscii || '',
+      qrPageUrl: res.qrPageUrl || '',
+      statusText: '请用手机 B 站扫下方二维码（或点下方链接在浏览器打开高清码），确认后点「检查扫码状态」',
       tone: 'accent'
+    })
+  } catch (e: any) {
+    set(qrState, {
+      qrcodeKey: '',
+      qrImageSrc: '',
+      qrAscii: '',
+      qrPageUrl: '',
+      statusText: e?.message || '获取二维码失败，请重试',
+      tone: 'danger'
     })
   } finally {
     set(busyAuth, false)
@@ -432,11 +447,13 @@ async function pollQrLogin(): Promise<void> {
   if (!current?.qrcodeKey) return
   set(busyAuth, true)
   try {
-    const res = await plugin.request('bili.qrPoll', { qrcodeKey: current.qrcodeKey })
+    const res = await plugin.request('bili.qrPoll', { qrcodeKey: current.qrcodeKey }, { timeoutMs: 20_000 })
     if (res.status === 'confirmed') {
       set(qrState, {
         qrcodeKey: '',
         qrImageSrc: '',
+        qrAscii: '',
+        qrPageUrl: '',
         statusText: res.message,
         tone: 'success'
       })
@@ -446,6 +463,8 @@ async function pollQrLogin(): Promise<void> {
     } else {
       set(qrState, { ...current, statusText: res.message, tone: 'warning' })
     }
+  } catch (e: any) {
+    set(qrState, { ...current, statusText: e?.message || '检查扫码状态失败，请重试', tone: 'danger' })
   } finally {
     set(busyAuth, false)
   }
@@ -657,9 +676,18 @@ export default function Panel() {
             <Callout tone={qr.tone} title={m.qrStatusTitle}>
               <Text size="xs">{qr.statusText}</Text>
             </Callout>
+            {qr.qrPageUrl ? (
+              <Row justify="center">
+                <Link href={qr.qrPageUrl}>{m.qrOpenHdLink}</Link>
+              </Row>
+            ) : null}
             {qr.qrImageSrc ? (
               <Box align="center" padding="md" radius="md" background="muted">
                 <Image src={qr.qrImageSrc} alt={m.qrAlt} size="lg" fit="contain" rounded />
+              </Box>
+            ) : qr.qrAscii ? (
+              <Box padding="sm" radius="md" border background="card" scroll="x">
+                <Code block>{qr.qrAscii}</Code>
               </Box>
             ) : null}
           </Stack>

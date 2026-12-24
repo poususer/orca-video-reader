@@ -97,6 +97,8 @@ export interface QrStartOutput {
   ok: boolean
   qrcodeKey?: string
   qrImageSrc?: string
+  qrAscii?: string
+  qrPageUrl?: string
   url?: string
   message?: string
 }

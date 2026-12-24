@@ -85,7 +85,8 @@ function makeHost(removed: string[] = []) {
       'bili.qrStart': () => ({
         ok: true,
         qrcodeKey: 'key-123',
-        qrImageSrc: 'assets/bili-qr-1797997591337.png',
+        qrAscii: '█▀▀▀▀▀█ ▀▄█ █▀▀▀▀▀█\n█ ███ █ ▄▀▄ █ ███ █',
+        qrPageUrl: 'http://127.0.0.1:43210/qr/token123',
         url: 'https://passport.bilibili.com/h5-app/passport/login/scan?navhide=1'
       })
     }
@@ -179,7 +180,8 @@ test('auth tab: generates the QR image and shows status', async () => {
   const host = makeHost()
   const view = await mount(panel, { host, persisted: { plugin: { tab: 'auth' } } })
   await view.press({ type: 'Button', text: '扫码登录' })
-  assert.ok(view.find({ type: 'Image' }))
+  assert.ok(view.find({ type: 'Code' }))
+  assert.ok(view.find({ type: 'Link', text: /高清二维码/ }))
   assert.ok(view.find({ type: 'Button', text: '检查扫码状态' }))
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.warnings, [])

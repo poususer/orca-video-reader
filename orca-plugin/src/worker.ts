@@ -1,4 +1,6 @@
+import crypto from 'node:crypto'
 import fs from 'node:fs'
+import http from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { OrcaWorkerApi } from 'orca/worker'
@@ -11,19 +13,72 @@ import type { LibraryItemSummary, StatusOutput } from './protocol'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const PLUGIN_ROOT = path.resolve(__dirname, '..', '..')
-const ASSETS_DIR = path.join(PLUGIN_ROOT, 'assets')
 
-function cleanupOldQrImages() {
-  try {
-    if (!fs.existsSync(ASSETS_DIR)) return
-    for (const f of fs.readdirSync(ASSETS_DIR)) {
-      if (/^bili-qr.*\.png$/i.test(f)) {
-        try { fs.unlinkSync(path.join(ASSETS_DIR, f)) } catch {}
-      }
-    }
-  } catch {
-    // ignore
+let activeQrServer: { server: http.Server; timer: NodeJS.Timeout } | null = null
+
+function closeQrServer() {
+  if (!activeQrServer) return
+  clearTimeout(activeQrServer.timer)
+  try { activeQrServer.server.close() } catch {}
+  activeQrServer = null
+}
+
+function renderHalfBlockQr(url: string, margin = 1): string {
+  const qr = QRCode.create(url, { errorCorrectionLevel: 'L' })
+  const size = qr.modules.size
+  const total = size + margin * 2
+  const dark = (r: number, c: number) => {
+    const rr = r - margin
+    const cc = c - margin
+    if (rr < 0 || cc < 0 || rr >= size || cc >= size) return false
+    return Boolean(qr.modules.get(rr, cc))
   }
+  const lines: string[] = []
+  for (let r = 0; r < total; r += 2) {
+    let line = ''
+    for (let c = 0; c < total; c++) {
+      const top = dark(r, c)
+      const bot = r + 1 < total ? dark(r + 1, c) : false
+      line += top && bot ? '█' : top ? '▀' : bot ? '▄' : ' '
+    }
+    lines.push(line)
+  }
+  return lines.join('\n')
+}
+
+async function startEphemeralQrPage(svgMarkup: string): Promise<string> {
+  closeQrServer()
+  const token = crypto.randomBytes(12).toString('hex')
+  const html = [
+    '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">',
+    '<title>Video Reader · B 站扫码登录</title>',
+    '<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f6f7f9;font-family:system-ui,-apple-system,sans-serif;color:#111}',
+    '.card{background:#fff;padding:28px 32px;border-radius:16px;box-shadow:0 8px 30px rgba(0,0,0,.08);text-align:center;max-width:360px}',
+    'h2{margin:0 0 8px;font-size:18px}p{margin:0 0 18px;font-size:13px;color:#555}.qr{display:inline-block;padding:12px;background:#fff;border:1px solid #eee;border-radius:12px}.qr svg{display:block;width:260px;height:260px}</style></head>',
+    `<body><div class="card"><h2>手机 B 站扫码登录</h2><p>扫完并在手机上点击确认后，回到 Orca 插件点「检查扫码状态」即可</p><div class="qr">${svgMarkup}</div></div></body></html>`
+  ].join('')
+
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      if (req.url === `/qr/${token}`) {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' })
+        res.end(html)
+        return
+      }
+      res.writeHead(404)
+      res.end('Not Found')
+    })
+    server.on('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      server.unref()
+      const addr = server.address()
+      const port = typeof addr === 'object' && addr ? addr.port : 0
+      const timer = setTimeout(() => closeQrServer(), 5 * 60 * 1000)
+      timer.unref()
+      activeQrServer = { server, timer }
+      resolve(`http://127.0.0.1:${port}/qr/${token}`)
+    })
+  })
 }
 
 let cachedRuntime: ReturnType<typeof createStandaloneRuntime> | null = null
@@ -238,17 +293,12 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('bili.qrStart', async () => {
     try {
       const qr = await createBiliQrLogin()
-      fs.mkdirSync(ASSETS_DIR, { recursive: true })
-      cleanupOldQrImages()
-      const filename = `bili-qr-${Date.now()}.png`
-      const pngPath = path.join(ASSETS_DIR, filename)
-      await QRCode.toFile(pngPath, qr.url, {
-        type: 'png',
-        width: 260,
-        margin: 2,
-        color: { dark: '#000000', light: '#FFFFFF' }
-      })
-      return { ok: true, qrcodeKey: qr.qrcodeKey, qrImageSrc: `assets/${filename}`, url: qr.url }
+      // Never write files inside PLUGIN_ROOT (which triggers Orca dev auto-reload and fails on read-only installs).
+      // Render inline UTF-8 block QR + ephemeral local loopback HD SVG page instead.
+      const qrAscii = renderHalfBlockQr(qr.url, 1)
+      const qrSvg = await QRCode.toString(qr.url, { type: 'svg', margin: 2, width: 260 })
+      const qrPageUrl = await startEphemeralQrPage(qrSvg).catch(() => '')
+      return { ok: true, qrcodeKey: qr.qrcodeKey, qrAscii, qrPageUrl, url: qr.url }
     } catch (e: any) {
       return { ok: false, message: e?.message || '生成二维码失败' }
     }
@@ -258,7 +308,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const rt = getRuntime()
     const res = await pollBiliQrLogin(String(qrcodeKey || '').trim(), rt.sessionPath)
     if (res.status === 'confirmed') {
-      cleanupOldQrImages()
+      closeQrServer()
       orca.panels.post('auth.changed', { loggedIn: true, uname: String(res.uname || '') })
     }
     return {
@@ -271,6 +321,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.panels.handle('bili.logout', async () => {
     const rt = getRuntime()
+    closeQrServer()
     clearBiliSession(rt.sessionPath)
     orca.panels.post('auth.changed', { loggedIn: false, uname: '' })
     return { ok: true, message: '已清除本机保存的 B 站登录态' }
