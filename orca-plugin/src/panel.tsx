@@ -1470,14 +1470,15 @@ export default function Panel() {
                       renderFilterChip(p.id, platformShortLabel(p.id, lang), filter)
                     )}
                     {overflowPlatforms.length > 0 ? (
-                      <Button
+                      <IconButton
+                        icon={moreOpen ? 'collapse' : 'more'}
+                        label={moreOpen ? m.filterLessTip : m.filterMoreTip(overflowPlatforms.length)}
+                        tooltip={moreOpen ? m.filterLessTip : m.filterMoreTip(overflowPlatforms.length)}
                         size="sm"
                         variant={isOverflowSelected && !moreOpen ? 'outline' : 'ghost'}
                         tone={isOverflowSelected && !moreOpen ? 'accent' : 'neutral'}
                         onPress={() => set(morePlatformsOpenAtom, !moreOpen)}
-                      >
-                        {moreOpen ? m.filterLess : `+${overflowPlatforms.length}`}
-                      </Button>
+                      />
                     ) : null}
                   </Row>
 
