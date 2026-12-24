@@ -35,8 +35,29 @@ import type { LibraryItemSummary, ReaderMode, StatusOutput, UnderstandOutput } f
 import { getMessages, resolveUiLang, type ResolvedLang, type UiLanguagePref } from './i18n'
 
 type TabId = 'fetch' | 'library' | 'auth'
-type PlatformFilter = 'all' | 'bilibili' | 'douyin' | 'other'
+type PlatformFilter = 'all' | string
 type PreviewView = 'cleaned' | 'digest' | 'raw'
+
+const MAX_VISIBLE_PLATFORM_CHIPS = 3
+const MORE_PLATFORM_NONE = '__more__'
+const PLATFORM_TIE_ORDER = [
+  'bilibili',
+  'youtube',
+  'douyin',
+  'x',
+  'tiktok',
+  'xiaohongshu',
+  'weibo',
+  'vimeo',
+  'webvideo',
+  'other'
+]
+
+function normalizeSourceType(raw?: string): string {
+  const s = String(raw || '').trim().toLowerCase()
+  if (!s || s === '-' || s === 'unknown') return 'other'
+  return s
+}
 
 const activeTab = atom<TabId>('tab', 'fetch', { persist: 'plugin' })
 const statusAtom = atom<StatusOutput | null>(null)
@@ -47,15 +68,32 @@ const fetchResult = atom<UnderstandOutput | null>(null)
 const searchQuery = atom('')
 const platformFilter = atom<PlatformFilter>('all')
 const allItemsAtom = atom<LibraryItemSummary[]>([])
+/** Available platforms derived from actual library contents, ordered by item count descending. */
+const platformStatsAtom = derived<{ id: string; count: number }[]>(() => {
+  const counts = new Map<string, number>()
+  for (const item of read(allItemsAtom)) {
+    const id = normalizeSourceType(item.sourceType)
+    counts.set(id, (counts.get(id) || 0) + 1)
+  }
+  return Array.from(counts.entries())
+    .map(([id, count]) => ({ id, count }))
+    .sort((a, b) => {
+      if (b.count !== a.count) return b.count - a.count
+      const ia = PLATFORM_TIE_ORDER.indexOf(a.id)
+      const ib = PLATFORM_TIE_ORDER.indexOf(b.id)
+      const ra = ia === -1 ? PLATFORM_TIE_ORDER.length : ia
+      const rb = ib === -1 ? PLATFORM_TIE_ORDER.length : ib
+      if (ra !== rb) return ra - rb
+      return a.id.localeCompare(b.id)
+    })
+})
 /** Platform filter and search run in memory: zero IPC, instant on every click and keystroke. */
 const itemsAtom = derived<LibraryItemSummary[]>(() => {
   const all = read(allItemsAtom)
   const platform = read(platformFilter)
   const q = read(searchQuery).trim().toLowerCase()
   return all.filter((item) => {
-    if (platform === 'other') {
-      if (item.sourceType === 'bilibili' || item.sourceType === 'douyin') return false
-    } else if (platform !== 'all' && item.sourceType !== platform) {
+    if (platform !== 'all' && normalizeSourceType(item.sourceType) !== platform) {
       return false
     }
     if (!q) return true
@@ -241,6 +279,21 @@ const qrState = atom<{
 } | null>(null)
 const busyAuth = atom(false)
 
+function platformShortLabel(sourceType: string, lang: ResolvedLang = 'zh'): string {
+  const id = normalizeSourceType(sourceType)
+  if (id === 'bilibili') return lang === 'en' ? 'Bilibili' : 'B站'
+  if (id === 'douyin') return lang === 'en' ? 'Douyin' : '抖音'
+  if (id === 'youtube') return 'YouTube'
+  if (id === 'x') return 'X'
+  if (id === 'tiktok') return 'TikTok'
+  if (id === 'xiaohongshu') return lang === 'en' ? 'RedNote' : '小红书'
+  if (id === 'weibo') return lang === 'en' ? 'Weibo' : '微博'
+  if (id === 'vimeo') return 'Vimeo'
+  if (id === 'webvideo') return lang === 'en' ? 'Web' : '网页'
+  if (id === 'other') return lang === 'en' ? 'Other' : '其他'
+  return id.charAt(0).toUpperCase() + id.slice(1)
+}
+
 function platformLabel(sourceType: string, route?: string, lang: ResolvedLang = 'zh'): string {
   if (sourceType === 'bilibili') return lang === 'en' ? 'Bilibili' : 'B站'
   if (sourceType === 'douyin') {
@@ -279,6 +332,13 @@ async function refreshAll(): Promise<void> {
   ])
   set(statusAtom, st)
   set(allItemsAtom, lib.items)
+  const activePlatform = read(platformFilter)
+  if (
+    activePlatform !== 'all' &&
+    !lib.items.some((item) => normalizeSourceType(item.sourceType) === activePlatform)
+  ) {
+    set(platformFilter, 'all')
+  }
   if (st?.asrInstallState) {
     set(asrInstallingAtom, st.asrInstallState.status === 'running')
     if (st.asrInstallState.status === 'done') {
@@ -758,6 +818,7 @@ function renderLibraryRow(item: LibraryItemSummary, confirming: boolean, lang: R
 function renderFilterChip(id: PlatformFilter, label: string, active: PlatformFilter) {
   return (
     <Button
+      key={id}
       size="sm"
       variant={active === id ? 'solid' : 'ghost'}
       tone={active === id ? 'accent' : 'neutral'}
@@ -776,7 +837,11 @@ export default function Panel() {
   const isFetching = read(fetching)
   const lastResult = read(fetchResult)
   const items = read(itemsAtom)
+  const platformStats = read(platformStatsAtom)
   const filter = read(platformFilter)
+  const visiblePlatforms = platformStats.slice(0, MAX_VISIBLE_PLATFORM_CHIPS)
+  const overflowPlatforms = platformStats.slice(MAX_VISIBLE_PLATFORM_CHIPS)
+  const isOverflowSelected = overflowPlatforms.some((p) => p.id === filter)
   const preview = read(previewAtom)
   const qr = read(qrState)
   const authBusy = read(busyAuth)
@@ -1265,9 +1330,16 @@ export default function Panel() {
                     </Tab>
                     <Tab value="cleaned" label={m.viewCleaned}>
                       <Box paddingY="sm">
-                        <Box padding="md" radius="md" border background="card" maxHeight={460} scroll="y">
-                          <Markdown content={preview.cleanedContent} />
-                        </Box>
+                        <Stack gap="xs">
+                          {/(?:^|\n)(?:##\s*(?:高赞评论|热门弹幕)|###\s*精选热评|热评[：:])/m.test(preview.rawContent) ? (
+                            <Text size="xs" muted>
+                              {m.cleanedIsolatedNote}
+                            </Text>
+                          ) : null}
+                          <Box padding="md" radius="md" border background="card" maxHeight={460} scroll="y">
+                            <Markdown content={preview.cleanedContent} />
+                          </Box>
+                        </Stack>
                       </Box>
                     </Tab>
                     <Tab value="digest" label={preview.hasDigest ? m.viewDigestDone : m.viewDigest}>
@@ -1329,21 +1401,38 @@ export default function Panel() {
                     onChange={onSearchInput}
                   />
 
-                  <Row justify="between" align="center">
-                    <Row gap="xs">
+                  <Row justify="between" align="center" gap="xs" wrap>
+                    <Row gap="xs" align="center" wrap>
                       {renderFilterChip('all', m.filterAll, filter)}
-                      {renderFilterChip('bilibili', m.filterBili, filter)}
-                      {renderFilterChip('douyin', m.filterDouyin, filter)}
-                      {renderFilterChip('other', m.filterOther, filter)}
+                      {visiblePlatforms.map((p) =>
+                        renderFilterChip(p.id, platformShortLabel(p.id, lang), filter)
+                      )}
                     </Row>
-                    <IconButton
-                      icon="layers"
-                      label={m.dedupeLabel}
-                      tooltip={m.dedupeLabel}
-                      variant="ghost"
-                      size="sm"
-                      onPress={() => void runDedupe()}
-                    />
+                    <Row gap="xs" align="center">
+                      {overflowPlatforms.length > 0 ? (
+                        <Select
+                          label={m.filterMoreLabel}
+                          labelHidden
+                          value={isOverflowSelected ? filter : MORE_PLATFORM_NONE}
+                          options={[
+                            { value: MORE_PLATFORM_NONE, label: m.filterMorePlaceholder(overflowPlatforms.length) },
+                            ...overflowPlatforms.map((p) => ({
+                              value: p.id,
+                              label: `${platformShortLabel(p.id, lang)} (${p.count})`
+                            }))
+                          ]}
+                          onChange={(v) => setPlatform(v === MORE_PLATFORM_NONE ? 'all' : v)}
+                        />
+                      ) : null}
+                      <IconButton
+                        icon="layers"
+                        label={m.dedupeLabel}
+                        tooltip={m.dedupeLabel}
+                        variant="ghost"
+                        size="sm"
+                        onPress={() => void runDedupe()}
+                      />
+                    </Row>
                   </Row>
 
                   {read(dedupeTip) ? (

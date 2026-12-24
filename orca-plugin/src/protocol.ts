@@ -122,7 +122,7 @@ declare module 'orca' {
       output: UnderstandOutput
     }
     'library.list': {
-      input?: { query?: string; platform?: 'all' | 'bilibili' | 'douyin' | 'other'; limit?: number }
+      input?: { query?: string; platform?: string; limit?: number }
       output: { items: LibraryItemSummary[] }
     }
     'library.show': {
