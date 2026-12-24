@@ -131,7 +131,11 @@ const asrModelAtom = atom('FunAudioLLM/SenseVoiceSmall')
 const asrApiKeyInputAtom = atom('')
 const hasAsrApiKeyAtom = atom(false)
 const readerModeAtom = atom<ReaderMode>('off')
+const READER_MODEL_AUTO = '__auto__'
 const readerModelAtom = atom('')
+const readerModelsAtom = atom<string[]>([])
+const readerModelsBusyAtom = atom(false)
+const readerModelsTipAtom = atom('')
 const readerApiBaseAtom = atom('')
 const readerReuseAsrAtom = atom(true)
 const readerApiKeyInputAtom = atom('')
@@ -228,6 +232,7 @@ async function saveReadSettings(patchOverride?: {
   fetchDanmaku?: boolean
   asrMode?: 'auto' | 'cloud' | 'local'
   readerMode?: ReaderMode
+  readerModel?: string
   readerReuseAsrKey?: boolean
 }): Promise<void> {
   const uiLanguage = patchOverride?.uiLanguage ?? read(uiLangPrefAtom)
@@ -237,6 +242,7 @@ async function saveReadSettings(patchOverride?: {
   const danmaku = patchOverride?.fetchDanmaku ?? read(fetchDanmakuAtom)
   const asrMode = patchOverride?.asrMode ?? read(asrModeAtom)
   const readerMode = patchOverride?.readerMode ?? read(readerModeAtom)
+  const readerModel = patchOverride?.readerModel ?? read(readerModelAtom)
   const readerReuseAsrKey = patchOverride?.readerReuseAsrKey ?? read(readerReuseAsrAtom)
   const threshold = Number(read(thresholdInputAtom))
   const apiKey = read(asrApiKeyInputAtom).trim()
@@ -252,7 +258,7 @@ async function saveReadSettings(patchOverride?: {
     asrApiBase: read(asrApiBaseAtom).trim(),
     asrModel: read(asrModelAtom).trim(),
     readerMode,
-    readerModel: read(readerModelAtom).trim(),
+    readerModel: readerModel.trim(),
     readerApiBase: read(readerApiBaseAtom).trim(),
     readerReuseAsrKey
   }
@@ -287,6 +293,38 @@ async function saveReadSettings(patchOverride?: {
       apiKey ? m.savedKeyTip : (patchOverride?.readerMode ? m.readerSavedTip : m.savedThresholdTip(res.settings.workerThresholdChars))
     )
     await refreshAll()
+  }
+}
+
+async function fetchReaderModels(modeOverride?: ReaderMode): Promise<void> {
+  const mode = modeOverride ?? read(readerModeAtom)
+  if (mode === 'off') {
+    set(readerModelsAtom, [])
+    set(readerModelsTipAtom, '')
+    return
+  }
+  set(readerModelsBusyAtom, true)
+  set(readerModelsTipAtom, '')
+  try {
+    const payload: { mode: ReaderMode; readerApiBase?: string; readerApiKey?: string; readerReuseAsrKey?: boolean } = {
+      mode,
+      readerReuseAsrKey: read(readerReuseAsrAtom)
+    }
+    const apiBase = read(readerApiBaseAtom).trim()
+    if (apiBase) payload.readerApiBase = apiBase
+    const apiKey = read(readerApiKeyInputAtom).trim()
+    if (apiKey) payload.readerApiKey = apiKey
+    const res = await plugin.request('reader.listModels', payload)
+    if (res.ok) {
+      set(readerModelsAtom, res.models || [])
+      set(readerModelsTipAtom, res.message || '')
+    } else {
+      set(readerModelsTipAtom, res.message || '获取失败')
+    }
+  } catch (e: any) {
+    set(readerModelsTipAtom, e?.message || '获取失败')
+  } finally {
+    set(readerModelsBusyAtom, false)
   }
 }
 
@@ -770,14 +808,6 @@ export default function Panel() {
                       {lang === 'zh' ? (
                         <>
                           <Switch
-                            label={m.optDouyinMatch}
-                            checked={read(douyinMatchAtom)}
-                            onChange={(checked) => {
-                              set(douyinMatchAtom, checked)
-                              void saveReadSettings({ douyinMatchBilibili: checked })
-                            }}
-                          />
-                          <Switch
                             label={m.optDanmaku}
                             checked={read(fetchDanmakuAtom)}
                             onChange={(checked) => {
@@ -785,24 +815,32 @@ export default function Panel() {
                               void saveReadSettings({ fetchDanmaku: checked })
                             }}
                           />
+                          <Switch
+                            label={m.optDouyinMatch}
+                            checked={read(douyinMatchAtom)}
+                            onChange={(checked) => {
+                              set(douyinMatchAtom, checked)
+                              void saveReadSettings({ douyinMatchBilibili: checked })
+                            }}
+                          />
                         </>
                       ) : (
                         <Collapsible title={m.chinaPlatformsLabel} defaultOpen={false}>
                           <Stack gap="xs">
-                            <Switch
-                              label={m.optDouyinMatch}
-                              checked={read(douyinMatchAtom)}
-                              onChange={(checked) => {
-                                set(douyinMatchAtom, checked)
-                                void saveReadSettings({ douyinMatchBilibili: checked })
-                              }}
-                            />
                             <Switch
                               label={m.optDanmaku}
                               checked={read(fetchDanmakuAtom)}
                               onChange={(checked) => {
                                 set(fetchDanmakuAtom, checked)
                                 void saveReadSettings({ fetchDanmaku: checked })
+                              }}
+                            />
+                            <Switch
+                              label={m.optDouyinMatch}
+                              checked={read(douyinMatchAtom)}
+                              onChange={(checked) => {
+                                set(douyinMatchAtom, checked)
+                                void saveReadSettings({ douyinMatchBilibili: checked })
                               }}
                             />
                           </Stack>
@@ -845,9 +883,9 @@ export default function Panel() {
                       label={m.readModeLabel}
                       value={read(readModeAtom)}
                       options={[
-                        { value: 'auto', label: lang === 'en' ? 'Auto (delegate long/flagged text to read-only worker)' : '自动分流（超阈值或高风险由只读助手提纯复用）' },
-                        { value: 'direct', label: lang === 'en' ? 'Always read compact text directly' : '始终由主 Bot 直接阅读精简语料' },
-                        { value: 'worker', label: lang === 'en' ? 'Max Isolation · always digest via read-only worker first' : '最高安全隔离 · 始终先由只读助手提纯再阅读' }
+                        { value: 'auto', label: lang === 'en' ? 'Auto (delegate long or flagged)' : '自动分流（超阈值或高风险先提纯）' },
+                        { value: 'direct', label: lang === 'en' ? 'Always read directly' : '始终由主 Bot 直读' },
+                        { value: 'worker', label: lang === 'en' ? 'Max Isolation (always digest first)' : '最高安全隔离（全部先提纯）' }
                       ]}
                       onChange={(v) => {
                         const mode = v as 'auto' | 'direct' | 'worker'
@@ -867,47 +905,41 @@ export default function Panel() {
                       label={m.readerModeLabel}
                       value={read(readerModeAtom)}
                       options={[
-                        { value: 'off', label: lang === 'en' ? 'Off (delegate to read-only Worker)' : '关闭（由宿主 Bot 按需派只读 Worker）' },
+                        { value: 'off', label: lang === 'en' ? 'Off' : '关闭' },
                         {
                           value: 'cli_codex',
                           label: lang === 'en'
-                            ? `Codex CLI subscription (read-only sandbox)${st?.readerClis?.codex?.ready ? ' ✓' : ' (not found)'}`
-                            : `复用本机 Codex 套餐（只读空沙盒 · 免 Key）${st?.readerClis?.codex?.ready ? ' ✓' : ' · 未检测到'}`
+                            ? `Codex CLI${st?.readerClis?.codex?.ready ? ' ✓' : ' (not found)'}`
+                            : `本机 Codex 套餐${st?.readerClis?.codex?.ready ? ' ✓' : '（未检测到）'}`
                         },
                         {
                           value: 'cli_agy',
                           label: lang === 'en'
-                            ? `Antigravity CLI subscription (plan sandbox)${st?.readerClis?.agy?.ready ? ' ✓' : ' (not found)'}`
-                            : `复用本机 Antigravity 套餐（只读空沙盒 · 免 Key）${st?.readerClis?.agy?.ready ? ' ✓' : ' · 未检测到'}`
+                            ? `Antigravity CLI${st?.readerClis?.agy?.ready ? ' ✓' : ' (not found)'}`
+                            : `本机 Antigravity 套餐${st?.readerClis?.agy?.ready ? ' ✓' : '（未检测到）'}`
                         },
                         {
                           value: 'cli_claude',
                           label: lang === 'en'
-                            ? `Claude Code CLI subscription (--tools "")${st?.readerClis?.claude?.ready ? ' ✓' : ' (not found)'}`
-                            : `复用本机 Claude 套餐（物理 0 工具 · 免 Key）${st?.readerClis?.claude?.ready ? ' ✓' : ' · 未检测到'}`
+                            ? `Claude Code CLI${st?.readerClis?.claude?.ready ? ' ✓' : ' (not found)'}`
+                            : `本机 Claude 套餐${st?.readerClis?.claude?.ready ? ' ✓' : '（未检测到）'}`
                         },
                         {
                           value: 'http',
-                          label: lang === 'en'
-                            ? 'Direct HTTP API (fastest · 0 tools · reuse ASR key or Ollama)'
-                            : '轻量 HTTP API（1–2 秒极速 · 物理 0 工具 · 可复用转写 Key）'
+                          label: lang === 'en' ? 'HTTP API' : 'HTTP API'
                         }
                       ]}
                       onChange={(v) => {
                         const rMode = v as ReaderMode
                         set(readerModeAtom, rMode)
-                        void saveReadSettings({ readerMode: rMode })
+                        set(readerModelAtom, '')
+                        set(readerModelsAtom, [])
+                        set(readerModelsTipAtom, '')
+                        void saveReadSettings({ readerMode: rMode, readerModel: '' })
                       }}
                     />
                     {read(readerModeAtom) !== 'off' ? (
                       <Stack gap="xs">
-                        <Input
-                          label={m.readerModelLabel}
-                          placeholder={m.readerModelPlaceholder}
-                          value={read(readerModelAtom)}
-                          onChange={(v) => set(readerModelAtom, v)}
-                          onSubmit={() => void saveReadSettings()}
-                        />
                         {read(readerModeAtom) === 'http' ? (
                           <>
                             <Select
@@ -919,6 +951,7 @@ export default function Panel() {
                                 if (preset && preset.apiBase) {
                                   set(readerApiBaseAtom, preset.apiBase)
                                   set(readerModelAtom, preset.model)
+                                  set(readerModelsAtom, preset.model ? [preset.model] : [])
                                 }
                               }}
                             />
@@ -945,14 +978,46 @@ export default function Panel() {
                             />
                           </>
                         ) : null}
-                        <Row justify="between" align="center">
-                          <Button size="sm" variant="outline" icon="check" onPress={() => void saveReadSettings()}>
-                            {m.btnSaveSettings}
+                        <Row justify="between" align="center" wrap>
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            icon="refresh"
+                            disabled={read(readerModelsBusyAtom)}
+                            onPress={() => fetchReaderModels()}
+                          >
+                            {read(readerModelsBusyAtom) ? m.btnFetchingModels : m.btnFetchModels}
                           </Button>
-                          {read(settingsSavedTip) ? (
-                            <Text muted size="xs">{read(settingsSavedTip)}</Text>
+                          {read(readerModelsTipAtom) ? (
+                            <Text size="xs" muted>{read(readerModelsTipAtom)}</Text>
                           ) : null}
                         </Row>
+                        <Select
+                          label={m.readerModelLabel}
+                          value={read(readerModelAtom) || READER_MODEL_AUTO}
+                          options={[
+                            { value: READER_MODEL_AUTO, label: m.readerModelAuto },
+                            ...Array.from(new Set([read(readerModelAtom), ...read(readerModelsAtom)].filter(Boolean))).map((id) => ({
+                              value: id,
+                              label: id
+                            }))
+                          ]}
+                          onChange={(v) => {
+                            const next = v === READER_MODEL_AUTO ? '' : v
+                            set(readerModelAtom, next)
+                            void saveReadSettings({ readerModel: next })
+                          }}
+                        />
+                        {read(readerModeAtom) === 'http' ? (
+                          <Row justify="between" align="center">
+                            <Button size="sm" variant="outline" icon="check" onPress={() => void saveReadSettings()}>
+                              {m.btnSaveSettings}
+                            </Button>
+                            {read(settingsSavedTip) ? (
+                              <Text muted size="xs">{read(settingsSavedTip)}</Text>
+                            ) : null}
+                          </Row>
+                        ) : null}
                       </Stack>
                     ) : null}
                   </Stack>
@@ -1238,9 +1303,9 @@ export default function Panel() {
                       label={m.asrModeLabel}
                       value={read(asrModeAtom)}
                       options={[
-                        { value: 'auto', label: lang === 'en' ? 'Auto (cloud if key set, else local offline)' : '自动（有云端 Key 优先云端，否则本机离线 SenseVoice）' },
-                        { value: 'cloud', label: lang === 'en' ? 'Cloud API only (fastest)' : '仅云端 API（OpenAI 兼容，速度最快）' },
-                        { value: 'local', label: lang === 'en' ? 'Local offline only (SenseVoice int8, free)' : '仅本机离线（SenseVoice int8，0 费用不出本机）' }
+                        { value: 'auto', label: lang === 'en' ? 'Auto (cloud first, else local)' : '自动（优先云端，否则离线）' },
+                        { value: 'cloud', label: lang === 'en' ? 'Cloud API only' : '仅云端 API' },
+                        { value: 'local', label: lang === 'en' ? 'Local offline only' : '仅本机离线' }
                       ]}
                       onChange={(v) => {
                         const mode = v as 'auto' | 'cloud' | 'local'

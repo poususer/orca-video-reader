@@ -159,6 +159,10 @@ declare module 'orca' {
       input: { ref: string }
       output: { ok: boolean; provider?: string; model?: string; chars?: number; message: string }
     }
+    'reader.listModels': {
+      input?: { mode?: ReaderMode; readerApiBase?: string; readerApiKey?: string; readerReuseAsrKey?: boolean }
+      output: { ok: boolean; source?: string; models: string[]; message?: string }
+    }
     'bili.qrStart': { output: QrStartOutput }
     'bili.qrPoll': { input: { qrcodeKey: string }; output: QrPollOutput }
     'bili.logout': { output: { ok: boolean; message: string } }

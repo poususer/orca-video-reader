@@ -21,7 +21,7 @@ import {
   toPublicSettings,
 } from "./cleaner.js";
 import { detectYtDlp, extractHttpUrl, fetchViaYtDlp, isBiliOrDouyinSource } from "./ytdlp.js";
-import { detectReaderClis, runQuarantinedReader } from "./reader.js";
+import { detectReaderClis, listReaderModels, runQuarantinedReader } from "./reader.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
@@ -434,6 +434,8 @@ export function createStandaloneRuntime(overrides = {}) {
     getDigest: (id) => loadDigest(textlibRoot, id),
     saveDigest: (id, content) => saveDigest(textlibRoot, id, content),
     distill,
+    listReaderModels: (opts = {}) =>
+      listReaderModels({ mode: opts.mode, settings: { ...loadUserSettings(dataRoot), ...(opts.settingsPatch || {}) } }),
     cleanMarkdown: (raw, sourceType, opts) => cleanTranscriptMarkdown(raw, sourceType, opts),
     dedupe: () => dedupeTextlib(engine.textlib),
     understand,
