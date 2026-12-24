@@ -30,7 +30,7 @@
 ### 1. Install as an Orca Plugin / 作为 Orca 插件安装
 ```bash
 # Install from this repository
-orca plugin install https://github.com/<owner>/<repo>
+orca plugin install https://github.com/poususer/orca-video-reader
 
 # Or load locally for development
 orca plugin dev load .
