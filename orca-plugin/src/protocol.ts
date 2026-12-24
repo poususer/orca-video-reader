@@ -25,12 +25,16 @@ export interface ReadSettings {
   asrApiBase: string
   asrModel: string
   hasAsrApiKey: boolean
+  asrApiKeyMasked?: string
+  asrApiKeysMasked?: Record<string, string>
   asrApiKey?: string
   readerMode?: ReaderMode
   readerModel?: string
   readerApiBase?: string
   readerReuseAsrKey?: boolean
   hasReaderApiKey?: boolean
+  readerApiKeyMasked?: string
+  readerApiKeysMasked?: Record<string, string>
   readerApiKey?: string
 }
 

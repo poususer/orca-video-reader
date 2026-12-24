@@ -253,6 +253,8 @@ const asrModelsBusyAtom = atom(false)
 const asrModelsTipAtom = atom('')
 const asrApiKeyInputAtom = atom('')
 const hasAsrApiKeyAtom = atom(false)
+const asrApiKeyMaskedAtom = atom('')
+const asrApiKeysMaskedAtom = atom<Record<string, string>>({})
 const readerModeAtom = atom<ReaderMode>('off')
 const READER_MODEL_AUTO = '__auto__'
 const readerModelAtom = atom('')
@@ -263,6 +265,8 @@ const readerApiBaseAtom = atom('')
 const readerReuseAsrAtom = atom(true)
 const readerApiKeyInputAtom = atom('')
 const hasReaderApiKeyAtom = atom(false)
+const readerApiKeyMaskedAtom = atom('')
+const readerApiKeysMaskedAtom = atom<Record<string, string>>({})
 const distillingAtom = atom(false)
 const distillTipAtom = atom<{ ok: boolean; text: string } | null>(null)
 const settingsSavedTip = atom('')
@@ -362,11 +366,15 @@ async function refreshAll(): Promise<void> {
     set(asrApiBaseAtom, st.settings.asrApiBase || 'https://api.siliconflow.cn/v1')
     set(asrModelAtom, st.settings.asrModel || 'FunAudioLLM/SenseVoiceSmall')
     set(hasAsrApiKeyAtom, Boolean(st.settings.hasAsrApiKey))
+    set(asrApiKeyMaskedAtom, st.settings.asrApiKeyMasked || '')
+    set(asrApiKeysMaskedAtom, st.settings.asrApiKeysMasked || {})
     set(readerModeAtom, (st.settings.readerMode as ReaderMode) || 'off')
     set(readerModelAtom, st.settings.readerModel || '')
     set(readerApiBaseAtom, st.settings.readerApiBase || '')
     set(readerReuseAsrAtom, st.settings.readerReuseAsrKey !== false)
     set(hasReaderApiKeyAtom, Boolean(st.settings.hasReaderApiKey))
+    set(readerApiKeyMaskedAtom, st.settings.readerApiKeyMasked || '')
+    set(readerApiKeysMaskedAtom, st.settings.readerApiKeysMasked || {})
   }
 }
 
@@ -428,11 +436,15 @@ async function saveReadSettings(patchOverride?: {
     set(asrApiBaseAtom, res.settings.asrApiBase)
     set(asrModelAtom, res.settings.asrModel)
     set(hasAsrApiKeyAtom, Boolean(res.settings.hasAsrApiKey))
+    set(asrApiKeyMaskedAtom, res.settings.asrApiKeyMasked || '')
+    set(asrApiKeysMaskedAtom, res.settings.asrApiKeysMasked || {})
     set(readerModeAtom, (res.settings.readerMode as ReaderMode) || 'off')
     set(readerModelAtom, res.settings.readerModel || '')
     set(readerApiBaseAtom, res.settings.readerApiBase || '')
     set(readerReuseAsrAtom, res.settings.readerReuseAsrKey !== false)
     set(hasReaderApiKeyAtom, Boolean(res.settings.hasReaderApiKey))
+    set(readerApiKeyMaskedAtom, res.settings.readerApiKeyMasked || '')
+    set(readerApiKeysMaskedAtom, res.settings.readerApiKeysMasked || {})
     if (apiKey) set(asrApiKeyInputAtom, '')
     if (readerApiKey) set(readerApiKeyInputAtom, '')
     const m = getMessages(resolveUiLang((res.settings.uiLanguage as UiLanguagePref) || 'auto'))
@@ -1187,13 +1199,21 @@ export default function Panel() {
                                   void saveReadSettings({ readerReuseAsrKey: checked })
                                 }}
                               />
-                              <Input
-                                label={read(hasReaderApiKeyAtom) ? m.readerApiKeySaved : m.readerApiKeyLabel}
-                                placeholder={read(hasReaderApiKeyAtom) ? m.asrKeyPlaceholderSaved : 'sk-...'}
-                                value={read(readerApiKeyInputAtom)}
-                                onChange={(v) => set(readerApiKeyInputAtom, v)}
-                                onSubmit={() => void saveReadSettings()}
-                              />
+                              {(() => {
+                                const rSlot = detectReaderPreset(read(readerApiBaseAtom))
+                                const rMasked = read(readerApiKeysMaskedAtom)[rSlot] || (rSlot === detectReaderPreset(st?.settings?.readerApiBase || '') ? read(readerApiKeyMaskedAtom) : '')
+                                const rHasKey = Boolean(rMasked) || (rSlot === detectReaderPreset(st?.settings?.readerApiBase || '') && read(hasReaderApiKeyAtom))
+                                return (
+                                  <Input
+                                    type="password"
+                                    label={rMasked ? m.readerApiKeySavedMasked(rMasked) : rHasKey ? m.readerApiKeySaved : m.readerApiKeyLabel}
+                                    placeholder={rMasked ? m.asrKeyPlaceholderMasked(rMasked) : rHasKey ? m.asrKeyPlaceholderSaved : 'sk-...'}
+                                    value={read(readerApiKeyInputAtom)}
+                                    onChange={(v) => set(readerApiKeyInputAtom, v)}
+                                    onSubmit={() => void saveReadSettings()}
+                                  />
+                                )
+                              })()}
                             </>
                           ) : null}
                           <Stack gap="xs">
@@ -1569,6 +1589,13 @@ export default function Panel() {
                       const providerDisplay = activeAsrPreset
                         ? (lang === 'en' ? activeAsrPreset.labelEn : activeAsrPreset.labelZh)
                         : (lang === 'en' ? 'Custom API' : '自定义接口')
+                      const savedSlotId = detectAsrPreset(st?.settings?.asrApiBase || '')
+                      const slotMaskedKey =
+                        read(asrApiKeysMaskedAtom)[activeAsrPresetId] ||
+                        (activeAsrPresetId === savedSlotId ? read(asrApiKeyMaskedAtom) : '')
+                      const slotHasKey =
+                        Boolean(slotMaskedKey) ||
+                        (activeAsrPresetId === savedSlotId && read(hasAsrApiKeyAtom))
                       const asrModelChoices = Array.from(
                         new Set([
                           read(asrModelAtom),
@@ -1579,8 +1606,8 @@ export default function Panel() {
                       const selectedAsrModel = read(asrModelAtom) || asrModelChoices[0] || 'FunAudioLLM/SenseVoiceSmall'
                       return (
                         <Collapsible
-                          title={m.asrCloudConfigTitle(providerDisplay, read(hasAsrApiKeyAtom))}
-                          defaultOpen={!read(hasAsrApiKeyAtom) && read(asrModeAtom) === 'cloud'}
+                          title={m.asrCloudConfigTitle(providerDisplay, slotHasKey)}
+                          defaultOpen={!slotHasKey && read(asrModeAtom) === 'cloud'}
                         >
                           <Stack gap="sm">
                             <Select
@@ -1646,11 +1673,14 @@ export default function Panel() {
                               />
                             </Stack>
                             <Input
-                              label={read(hasAsrApiKeyAtom) ? m.asrKeyConfigured : m.asrKeyOptional}
+                              type="password"
+                              label={slotMaskedKey ? m.asrKeyConfiguredMasked(slotMaskedKey) : slotHasKey ? m.asrKeyConfigured : m.asrKeyOptional}
                               placeholder={
-                                read(hasAsrApiKeyAtom)
-                                  ? m.asrKeyPlaceholderSaved
-                                  : (activeAsrPreset ? (lang === 'en' ? activeAsrPreset.keyHintEn : activeAsrPreset.keyHintZh) : 'API Key')
+                                slotMaskedKey
+                                  ? m.asrKeyPlaceholderMasked(slotMaskedKey)
+                                  : slotHasKey
+                                    ? m.asrKeyPlaceholderSaved
+                                    : (activeAsrPreset ? (lang === 'en' ? activeAsrPreset.keyHintEn : activeAsrPreset.keyHintZh) : 'API Key')
                               }
                               value={read(asrApiKeyInputAtom)}
                               onChange={(v) => set(asrApiKeyInputAtom, v)}
