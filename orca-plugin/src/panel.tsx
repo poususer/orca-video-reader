@@ -338,11 +338,12 @@ async function refreshAll(): Promise<void> {
   set(statusAtom, st)
   set(allItemsAtom, lib.items)
   const activePlatform = read(platformFilter)
-  if (
-    activePlatform !== 'all' &&
-    !lib.items.some((item) => normalizeSourceType(item.sourceType) === activePlatform)
-  ) {
+  const presentPlatforms = new Set(lib.items.map((item) => normalizeSourceType(item.sourceType)))
+  if (activePlatform !== 'all' && !presentPlatforms.has(activePlatform)) {
     set(platformFilter, 'all')
+  }
+  if (presentPlatforms.size <= MAX_VISIBLE_PLATFORM_CHIPS && read(morePlatformsOpenAtom)) {
+    set(morePlatformsOpenAtom, false)
   }
   if (st?.asrInstallState) {
     const m = getMessages(resolveUiLang((st.settings?.uiLanguage as UiLanguagePref) || 'auto'))
@@ -1508,6 +1509,22 @@ export default function Panel() {
                     </Callout>
                   ) : null}
 
+                  {read(allItemsAtom).length > 0 ? (
+                    <Row justify="between" align="center">
+                      <Text size="xs" muted>
+                        {m.totalItems(items.length)}
+                      </Text>
+                      <IconButton
+                        icon="layers"
+                        label={m.dedupeLabel}
+                        tooltip={m.dedupeLabel}
+                        variant="ghost"
+                        size="xs"
+                        onPress={() => void runDedupe()}
+                      />
+                    </Row>
+                  ) : null}
+
                   {items.length === 0 ? (
                     <EmptyState
                       icon="book"
@@ -1516,19 +1533,6 @@ export default function Panel() {
                     />
                   ) : (
                     <Stack gap="xs">
-                      <Row justify="between" align="center">
-                        <Text size="xs" muted>
-                          {m.totalItems(items.length)}
-                        </Text>
-                        <IconButton
-                          icon="layers"
-                          label={m.dedupeLabel}
-                          tooltip={m.dedupeLabel}
-                          variant="ghost"
-                          size="xs"
-                          onPress={() => void runDedupe()}
-                        />
-                      </Row>
                       {items.map((item) => renderLibraryRow(item, confirmingId === item.id, lang))}
                     </Stack>
                   )}

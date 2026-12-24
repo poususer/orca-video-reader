@@ -450,7 +450,7 @@ test('home safety notice and settings ASR model Select fetch cleanly with zero w
   await settingsView.unmount()
 })
 
-test('library: dynamic platform filter shows only present platforms and collapses >3 into overflow Select', async () => {
+test('library: dynamic platform filter shows only present platforms and collapses >3 into compact overflow IconButton', async () => {
   const globalItems = [
     { id: 'g1', title: 'YT Talk 1', author: 'A', sourceType: 'youtube', sourceUrl: 'https://youtu.be/1', route: 'subtitle', wordCount: 500, ingestedAt: '2026-12-24T00:00:00Z', path: 'g1.md', hasDigest: false },
     { id: 'g2', title: 'X Thread', author: 'B', sourceType: 'x', sourceUrl: 'https://x.com/u/status/1', route: 'asr', wordCount: 300, ingestedAt: '2026-12-24T00:00:00Z', path: 'g2.md', hasDigest: false }
@@ -552,7 +552,7 @@ test('library: dynamic platform filter shows only present platforms and collapse
     }
   })
   const manyView = await mount(panel, { host: manyHost, persisted: { plugin: { tab: 'library' } } })
-  // Top 3 by count show as chips: B站 (3), YouTube (2), 抖音 (2); overflow collapses into a matching +2 chip
+  // Top 3 by count show as chips: B站 (3), YouTube (2), 抖音 (2); overflow collapses into a compact IconButton
   assert.ok(manyView.find({ type: 'Button', text: '全部' }))
   assert.ok(manyView.find({ type: 'Button', text: 'B站' }))
   assert.ok(manyView.find({ type: 'Button', text: 'YouTube' }))
@@ -576,4 +576,13 @@ test('library: dynamic platform filter shows only present platforms and collapse
   assert.deepEqual(manyView.errors, [])
   assert.deepEqual(manyView.warnings, [])
   await manyView.unmount()
+})
+
+test('i18n: zh and en dictionaries stay key-aligned and en uses English China Platforms label', async () => {
+  const { getMessages } = await import('./i18n.ts')
+  const zh = getMessages('zh')
+  const en = getMessages('en')
+  assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort())
+  assert.equal(zh.chinaPlatformsLabel, '中国平台设置')
+  assert.equal(en.chinaPlatformsLabel, 'China Platforms')
 })
