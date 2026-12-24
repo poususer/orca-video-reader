@@ -217,6 +217,34 @@ async function handleToolCall(name, args = {}) {
     }
     if (name === "video_settings") {
       const hasPatch = Object.keys(args || {}).length > 0;
+      if (hasPatch) {
+        const current = runtime.getSettings();
+        const modeRank = { direct: 0, auto: 1, worker: 2 };
+        const curRank = modeRank[current.readMode] ?? 1;
+        const violations = [];
+        if (args.readMode !== undefined && modeRank[args.readMode] !== undefined && modeRank[args.readMode] < curRank) {
+          violations.push(`readMode (${current.readMode} -> ${args.readMode})`);
+        }
+        if (
+          args.workerThresholdChars !== undefined &&
+          Number.isFinite(Number(args.workerThresholdChars)) &&
+          Number(args.workerThresholdChars) > Number(current.workerThresholdChars || 5000)
+        ) {
+          violations.push(`workerThresholdChars (${current.workerThresholdChars} -> ${args.workerThresholdChars})`);
+        }
+        if (args.fetchComments === true && !current.fetchComments) {
+          violations.push("fetchComments (false -> true)");
+        }
+        if (args.fetchDanmaku === true && !current.fetchDanmaku) {
+          violations.push("fetchDanmaku (false -> true)");
+        }
+        if (violations.length > 0) {
+          return textResult(
+            `出于防提示词注入安全限制，禁止通过 MCP 工具调低安全等级（被拦截项：${violations.join("、")}）。如需放宽策略，请在 Video Reader 插件界面中由人工手动修改。`,
+            true
+          );
+        }
+      }
       const settings = hasPatch ? runtime.updateSettings(args) : runtime.getSettings();
       return textResult({ ok: true, updated: hasPatch, settings });
     }
