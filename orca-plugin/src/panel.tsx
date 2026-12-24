@@ -760,13 +760,15 @@ export default function Panel() {
                   >
                     <Tab value="cleaned" label={m.viewCleaned}>
                       <Box paddingY="sm">
-                        <Markdown content={preview.cleanedContent} />
+                        <Box padding="md" radius="md" border background="card" maxHeight={460} scroll="y">
+                          <Markdown content={preview.cleanedContent} />
+                        </Box>
                       </Box>
                     </Tab>
                     <Tab value="digest" label={preview.hasDigest ? m.viewDigestDone : m.viewDigest}>
                       <Box paddingY="sm">
                         {preview.hasDigest && preview.digestContent ? (
-                          <Box padding="md" radius="md" border="accent" background="accent">
+                          <Box padding="md" radius="md" border="accent" background="accent" maxHeight={460} scroll="y">
                             <Markdown content={preview.digestContent} />
                           </Box>
                         ) : (
