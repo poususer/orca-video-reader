@@ -79,16 +79,65 @@ export async function listOrcaBots(execImpl = execFileAsync) {
     });
     const parsed = JSON.parse(String(stdout || "{}").trim());
     const bots = Array.isArray(parsed?.result?.bots) ? parsed.result.bots : [];
-    return bots
+    const list = bots
       .filter((b) => b && b.name)
       .map((b) => ({
         id: String(b.id || b.name),
         name: String(b.name),
         agent: String(b.agent || ""),
+        connected: false,
       }));
+    await Promise.all(
+      list.map(async (bot) => {
+        try {
+          const { stdout: tOut } = await execImpl(orcaBin, ["bot", "tools", "--bot", bot.name, "--json"], {
+            encoding: "utf8",
+            timeout: 5000,
+            windowsHide: true,
+          });
+          const tParsed = JSON.parse(String(tOut || "{}").trim());
+          const allTools = [
+            ...(Array.isArray(tParsed?.result?.own) ? tParsed.result.own : []),
+            ...(Array.isArray(tParsed?.result?.inherited) ? tParsed.result.inherited : []),
+          ];
+          bot.connected = allTools.some((t) => {
+            const name = String(t?.name || "").toLowerCase();
+            const detail = String(t?.detail || "").toLowerCase();
+            return (
+              name.includes("video-reader") ||
+              name.includes("video-understand") ||
+              detail.includes("video-understand-mcp") ||
+              detail.includes("orca-video-reader")
+            );
+          });
+        } catch {
+          // ignore individual bot tool lookup errors
+        }
+      })
+    );
+    return list;
   } catch {
     return [];
   }
+}
+
+export async function registerMcpToAllBots(botNames, pluginRoot, opts = {}) {
+  const names = (Array.isArray(botNames) ? botNames : []).map((n) => String(n || "").trim()).filter(Boolean);
+  if (!names.length) return { ok: false, message: "没有可接入的 Bot" };
+  let okCount = 0;
+  const failed = [];
+  for (const name of names) {
+    const res = await registerMcpToOrcaBot(name, pluginRoot, opts);
+    if (res.ok) okCount += 1;
+    else failed.push(`${name}: ${res.message}`);
+  }
+  if (failed.length === 0) {
+    return { ok: true, message: `已将 video-reader MCP 接入全部 ${okCount} 个 Bot` };
+  }
+  return {
+    ok: okCount > 0,
+    message: `成功接入 ${okCount}/${names.length} 个 Bot；失败：${failed.join("；")}`,
+  };
 }
 
 export async function registerMcpToOrcaBot(botName, pluginRoot, opts = {}) {

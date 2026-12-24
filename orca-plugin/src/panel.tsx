@@ -116,8 +116,7 @@ const asrModelAtom = atom('FunAudioLLM/SenseVoiceSmall')
 const asrApiKeyInputAtom = atom('')
 const hasAsrApiKeyAtom = atom(false)
 const settingsSavedTip = atom('')
-const selectedBotAtom = atom('')
-const mcpBusyAtom = atom(false)
+const mcpBusyBotAtom = atom<string | null>(null)
 const mcpTipAtom = atom<{ ok: boolean; text: string } | null>(null)
 const asrInstallingAtom = atom(false)
 const asrInstallTipAtom = atom<{ ok: boolean; text: string } | null>(null)
@@ -168,9 +167,6 @@ async function refreshAll(): Promise<void> {
   ])
   set(statusAtom, st)
   set(allItemsAtom, lib.items)
-  if (st?.mcp?.bots?.length && !read(selectedBotAtom)) {
-    set(selectedBotAtom, st.mcp.bots[0].name)
-  }
   if (st?.asrInstallState) {
     set(asrInstallingAtom, st.asrInstallState.status === 'running')
     if (st.asrInstallState.status === 'done') {
@@ -403,16 +399,32 @@ async function logoutBili(): Promise<void> {
   }
 }
 
-async function registerMcpBot(): Promise<void> {
-  const botName = read(selectedBotAtom).trim()
-  if (!botName) return
-  set(mcpBusyAtom, true)
+async function registerMcpBot(botName: string): Promise<void> {
+  const target = String(botName || '').trim()
+  if (!target) return
+  set(mcpBusyBotAtom, target)
   set(mcpTipAtom, null)
   try {
-    const res = await plugin.request('mcp.registerBot', { botName })
+    const res = await plugin.request('mcp.registerBot', { botName: target })
     set(mcpTipAtom, { ok: res.ok, text: res.message })
+    if (res.ok) await refreshAll()
   } finally {
-    set(mcpBusyAtom, false)
+    set(mcpBusyBotAtom, null)
+  }
+}
+
+async function registerAllMcpBots(): Promise<void> {
+  const bots = read(statusAtom)?.mcp?.bots || []
+  const pending = bots.filter((b) => !b.connected).map((b) => b.name)
+  if (!pending.length) return
+  set(mcpBusyBotAtom, '__ALL__')
+  set(mcpTipAtom, null)
+  try {
+    const res = await plugin.request('mcp.registerAllBots', { botNames: pending })
+    set(mcpTipAtom, { ok: res.ok, text: res.message })
+    if (res.ok) await refreshAll()
+  } finally {
+    set(mcpBusyBotAtom, null)
   }
 }
 
@@ -621,6 +633,20 @@ export default function Panel() {
           <Tab value="fetch" label={m.tabFetch} icon="download">
             <Box paddingY="sm">
               <Stack gap="md">
+                {st?.mcp?.bots && st.mcp.bots.length > 0 && st.mcp.bots.every((b) => !b.connected) ? (
+                  <Callout tone="accent" icon="link" title={m.mcpBannerTitle}>
+                    <Stack gap="xs">
+                      <Text size="xs" muted>
+                        {m.mcpBannerDesc}
+                      </Text>
+                      <Row>
+                        <Button size="xs" variant="outline" icon="settings" onPress={() => set(activeTab, 'auth')}>
+                          {m.mcpBannerAction}
+                        </Button>
+                      </Row>
+                    </Stack>
+                  </Callout>
+                ) : null}
                 <Box padding="md" radius="lg" border background="card">
                   <Stack gap="md">
                     <Stack gap="xs">
@@ -888,33 +914,46 @@ export default function Panel() {
 
                 <Box padding="md" radius="lg" border background="card">
                   <Stack gap="sm">
-                    <Stack gap="none">
-                      <Heading level={3}>{m.mcpTitle}</Heading>
-                      <Text size="xs" muted>
-                        {m.mcpDesc}
-                      </Text>
-                    </Stack>
+                    <Row justify="between" align="center" wrap>
+                      <Stack gap="none">
+                        <Heading level={3}>{m.mcpTitle}</Heading>
+                        <Text size="xs" muted>
+                          {m.mcpDesc}
+                        </Text>
+                      </Stack>
+                      {st?.mcp?.bots && st.mcp.bots.some((b) => !b.connected) ? (
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          disabled={read(mcpBusyBotAtom) !== null}
+                          onPress={() => void registerAllMcpBots()}
+                        >
+                          {read(mcpBusyBotAtom) === '__ALL__' ? m.mcpBtnRegistering : m.mcpBtnRegisterAll}
+                        </Button>
+                      ) : null}
+                    </Row>
                     {st?.mcp?.bots && st.mcp.bots.length > 0 ? (
-                      <Stack gap="sm">
-                        <Select
-                          label={m.mcpBotSelectLabel}
-                          value={read(selectedBotAtom) || st.mcp.bots[0].name}
-                          options={st.mcp.bots.map((b) => ({
-                            value: b.name,
-                            label: b.agent ? `${b.name} (${b.agent})` : b.name
-                          }))}
-                          onChange={(v) => set(selectedBotAtom, v)}
-                        />
-                        <Row gap="sm" align="center" wrap>
-                          <Button
-                            size="sm"
-                            icon="link"
-                            disabled={read(mcpBusyAtom)}
-                            onPress={() => void registerMcpBot()}
-                          >
-                            {read(mcpBusyAtom) ? m.mcpBtnRegistering : m.mcpBtnRegister}
-                          </Button>
-                        </Row>
+                      <Stack gap="xs">
+                        {st.mcp.bots.map((b) => (
+                          <Row key={b.id} justify="between" align="center">
+                            <Text size="sm">
+                              {b.agent ? `${b.name} (${b.agent})` : b.name}
+                            </Text>
+                            {b.connected ? (
+                              <Badge tone="success">{m.mcpBtnConnected}</Badge>
+                            ) : (
+                              <Button
+                                size="xs"
+                                variant="outline"
+                                icon="link"
+                                disabled={read(mcpBusyBotAtom) !== null}
+                                onPress={() => void registerMcpBot(b.name)}
+                              >
+                                {read(mcpBusyBotAtom) === b.name ? m.mcpBtnRegistering : m.mcpBtnRegister}
+                              </Button>
+                            )}
+                          </Row>
+                        ))}
                         {read(mcpTipAtom) ? (
                           <Callout tone={read(mcpTipAtom)?.ok ? 'success' : 'danger'}>
                             <Text size="xs">{read(mcpTipAtom)?.text}</Text>
@@ -972,9 +1011,9 @@ export default function Panel() {
                       label={m.readModeLabel}
                       value={read(readModeAtom)}
                       options={[
-                        { value: 'auto', label: lang === 'en' ? 'Auto (delegate long text to read-only worker)' : '自动分流（超过阈值由低成本助手提纯复用）' },
-                        { value: 'direct', label: lang === 'en' ? 'Always read cleaned text directly' : '始终由主 Bot 直接阅读清洗后正文' },
-                        { value: 'worker', label: lang === 'en' ? 'Always delegate digest first' : '始终先提纯要点再复用' }
+                        { value: 'auto', label: lang === 'en' ? 'Auto (delegate long/flagged text to read-only worker)' : '自动分流（超阈值或高风险由只读助手提纯复用）' },
+                        { value: 'direct', label: lang === 'en' ? 'Always read compact text directly' : '始终由主 Bot 直接阅读精简语料' },
+                        { value: 'worker', label: lang === 'en' ? 'Max Isolation · always digest via read-only worker first' : '最高安全隔离 · 始终先由只读助手提纯再阅读' }
                       ]}
                       onChange={(v) => {
                         const mode = v as 'auto' | 'direct' | 'worker'

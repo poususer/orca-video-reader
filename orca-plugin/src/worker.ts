@@ -5,7 +5,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import QRCode from 'qrcode'
 import { createStandaloneRuntime } from '../../src/runtime/standalone-ctx.js'
 import { clearBiliSession, createBiliQrLogin, pollBiliQrLogin } from '../../src/runtime/bili-auth.js'
-import { buildMcpConfigInfo, installLocalAsr, listOrcaBots, registerMcpToOrcaBot } from '../../src/runtime/setup.js'
+import { buildMcpConfigInfo, installLocalAsr, listOrcaBots, registerMcpToAllBots, registerMcpToOrcaBot } from '../../src/runtime/setup.js'
 import { sanitizeUntrusted, scanInjection } from '../../src/core/guard.js'
 import type { LibraryItemSummary, StatusOutput } from './protocol'
 
@@ -259,6 +259,10 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.panels.handle('mcp.registerBot', async ({ botName }) => {
     return registerMcpToOrcaBot(String(botName || '').trim(), PLUGIN_ROOT)
+  })
+
+  orca.panels.handle('mcp.registerAllBots', async ({ botNames }) => {
+    return registerMcpToAllBots(Array.isArray(botNames) ? botNames : [], PLUGIN_ROOT)
   })
 
   orca.panels.handle('asr.installLocal', async () => {

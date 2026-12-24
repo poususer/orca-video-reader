@@ -30,6 +30,7 @@ export interface OrcaBotSummary {
   id: string
   name: string
   agent: string
+  connected?: boolean
 }
 
 export interface McpSetupInfo {
@@ -141,6 +142,7 @@ declare module 'orca' {
     'bili.qrPoll': { input: { qrcodeKey: string }; output: QrPollOutput }
     'bili.logout': { output: { ok: boolean; message: string } }
     'mcp.registerBot': { input: { botName: string }; output: { ok: boolean; message: string } }
+    'mcp.registerAllBots': { input: { botNames: string[] }; output: { ok: boolean; message: string } }
     'asr.installLocal': { output: { ok: boolean; status?: 'running' | 'done' | 'error'; message: string } }
   }
   interface PluginPanelEvents {

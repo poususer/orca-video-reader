@@ -246,7 +246,7 @@ test('settings tab: supports one-click MCP bot registration and on-demand offlin
           command: 'node /opt/vr/src/mcp/server.js',
           orcaCliCommand: 'orca bot tools add "node /opt/vr/src/mcp/server.js" --name video-reader',
           mcpJson: '{"mcpServers":{"video-reader":{"command":"node"}}}',
-          bots: [{ id: 'b1', name: '梅丽', agent: 'antigravity' }]
+          bots: [{ id: 'b1', name: '梅丽', agent: 'antigravity', connected: false }]
         },
         settings: {
           uiLanguage: 'zh',
@@ -273,7 +273,7 @@ test('settings tab: supports one-click MCP bot registration and on-demand offlin
     }
   })
   const view = await mount(panel, { host, persisted: { plugin: { tab: 'auth' } } })
-  await view.press({ type: 'Button', text: '一键接入所选 Bot' })
+  await view.press({ type: 'Button', text: '接入' })
   assert.equal(registeredBot, '梅丽')
   await view.press({ type: 'Button', text: '按需下载离线模型（~240MB）' })
   assert.equal(installCalled, true)
