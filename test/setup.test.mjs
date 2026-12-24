@@ -109,7 +109,8 @@ test("installLocalAsr verifies SHA-256 checksums, skips valid files, and install
     fs.writeFileSync(fakePy, "");
     const venvPy = pluginVenvPythonPath(tmpDir);
 
-    // 1. Tampered payload fails SHA-256 verification and never moves .part into place
+    // 1. Even if global python could import deps, installer must create dedicated venv and install pinned packages;
+    //    and tampered model payload must fail SHA-256 verification without moving .part into place.
     const execCalls = [];
     const badRes = await installLocalAsr({
       dataRoot: tmpDir,
@@ -117,7 +118,6 @@ test("installLocalAsr verifies SHA-256 checksums, skips valid files, and install
       modelFiles: testModelFiles,
       execImpl: async (cmd, args) => {
         execCalls.push({ cmd, args });
-        if (args[0] === "-c") throw new Error("missing deps");
         if (args[1] === "venv") {
           fs.mkdirSync(path.dirname(venvPy), { recursive: true });
           fs.writeFileSync(venvPy, "");
@@ -137,7 +137,7 @@ test("installLocalAsr verifies SHA-256 checksums, skips valid files, and install
     });
     assert.equal(badRes.ok, false);
     assert.match(badRes.message, /Checksum mismatch/);
-    // Verify venv was created and pip installed pinned packages into venvPy (not global fakePy)
+    // Verify venv was created and pip installed pinned packages into venvPy (never global fakePy)
     assert.ok(execCalls.some((c) => c.cmd === fakePy && c.args[0] === "-m" && c.args[1] === "venv"));
     const pipCall = execCalls.find((c) => c.args[0] === "-m" && c.args[1] === "pip");
     assert.ok(pipCall);
@@ -146,7 +146,7 @@ test("installLocalAsr verifies SHA-256 checksums, skips valid files, and install
       assert.ok(pipCall.args.includes(pinned));
     }
 
-    // 2. Valid payload passes SHA-256 verification and is saved
+    // 2. Valid payload passes SHA-256 verification and reuses already-verified pinned venv
     const okRes = await installLocalAsr({
       dataRoot: tmpDir,
       pythonPath: fakePy,
@@ -164,6 +164,7 @@ test("installLocalAsr verifies SHA-256 checksums, skips valid files, and install
       }),
     });
     assert.equal(okRes.ok, true);
+    assert.equal(okRes.pythonBin, venvPy);
 
     // 3. Re-running with matching SHA-256 skips network fetch completely
     let fetchCalled = false;

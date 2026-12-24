@@ -37,7 +37,7 @@ Once connected, paste any video link in chat and ask your agent to summarize or 
 
 ### Uninstalling & Disconnecting MCP / 卸载与断开接入
 
-Before uninstalling the plugin, disconnect any registered MCP bots either from the **MCP Agents** card in the panel (**Disconnect** / **断开**) or via CLI:
+Before uninstalling the plugin, disconnect any registered MCP bots either by toggling off each bot's switch in the **MCP Agents** card in the panel, or via CLI:
 
 ```bash
 # Orca Bot
@@ -112,15 +112,15 @@ Video Reader runs locally (`trusted-worker`) so the Orca sidebar panel and stand
 ### Subprocesses Spawned
 
 - `yt-dlp` and `ffmpeg` — only when fetching non-Bilibili/Douyin video URLs or extracting audio chunks for ASR.
-- `orca` CLI — `orca bot list --json` and `orca bot tools --bot <name> --json` to display connection status, plus user-triggered `orca bot tools add` / `orca bot tools rm` when clicking **Connect** / **Disconnect**.
-- `python3` / `~/.video-understand-mcp/venv` Python — only when running local offline ASR or when the user clicks **Download Offline Model** (creates the isolated plugin venv and installs pinned `sherpa-onnx`, `soundfile`, `numpy`).
+- `orca` CLI — `orca bot list --json` and `orca bot tools --bot <name> --json` to display connection status, plus user-triggered `orca bot tools add` / `orca bot tools rm` when toggling a bot switch in **MCP Agents**.
+- `python3` / `~/.video-understand-mcp/venv` Python — read-only Python discovery (`python3` / `python`) for local ASR status, running local offline ASR, or when the user clicks **Download Offline Model** (creates the isolated plugin venv and installs pinned `sherpa-onnx`, `soundfile`, `numpy`).
 - Optional `claude`, `codex`, or native `agy` CLI — only when the user explicitly enables CLI Quarantined Reader mode, always inside a fresh empty temporary directory deleted immediately after exit.
 
 ### Network Hosts & Local Loopback Server
 
 - **Platform extraction**: `api.bilibili.com`, `passport.bilibili.com` (Bilibili QR login), `iesdouyin.com` / `v.douyin.com`, and user-supplied video URLs (validated by an SSRF guard blocking localhost/private IPs).
 - **Optional user-configured APIs**: cloud ASR endpoints and HTTP Quarantined Reader endpoints you explicitly configure.
-- **Optional offline model download**: `huggingface.co` / `hf-mirror.com` (only when you click **Download Offline Model**; every downloaded file is SHA-256 verified before activation).
+- **Optional offline model & venv install**: `huggingface.co` / `hf-mirror.com` (model files, SHA-256 verified before activation) and `pypi.org` / `files.pythonhosted.org` (pinned Python ASR wheels installed into `~/.video-understand-mcp/venv`), contacted only when you click **Download Offline Model**.
 - **Ephemeral `127.0.0.1` loopback server**: started strictly on `127.0.0.1` with a random port and random token only while displaying the HD Bilibili QR login page, and automatically shut down as soon as login confirms or after 5 minutes.
 
 ---

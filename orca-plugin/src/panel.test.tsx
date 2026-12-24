@@ -550,12 +550,12 @@ test('library: dynamic platform filter shows only present platforms and collapse
     }
   })
   const manyView = await mount(panel, { host: manyHost, persisted: { plugin: { tab: 'library' } } })
-  // Top 3 by count show as chips: B站 (3), YouTube (2), 抖音 (2)
+  // When >3 platforms exist, top 2 by count show as chips (B站, YouTube) so the bar stays single-line,
+  // and the remaining 3 (抖音, X, TikTok) collapse into the overflow Select dropdown.
   assert.ok(manyView.find({ type: 'Button', text: '全部' }))
   assert.ok(manyView.find({ type: 'Button', text: 'B站' }))
   assert.ok(manyView.find({ type: 'Button', text: 'YouTube' }))
-  assert.ok(manyView.find({ type: 'Button', text: '抖音' }))
-  // Overflow platforms (X, TikTok) are NOT rendered as chips, but inside the Select dropdown
+  assert.equal(manyView.find({ type: 'Button', text: '抖音' }), null)
   assert.equal(manyView.find({ type: 'Button', text: 'X' }), null)
   assert.equal(manyView.find({ type: 'Button', text: 'TikTok' }), null)
   const moreSelect = manyView.find({ type: 'Select', label: '更多平台' })

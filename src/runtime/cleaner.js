@@ -29,6 +29,11 @@ export function loadUserSettings(dataRoot) {
   try {
     const p = settingsFilePath(dataRoot);
     if (!fs.existsSync(p)) return { ...DEFAULT_SETTINGS };
+    try {
+      fs.chmodSync(p, 0o600);
+    } catch {
+      // ignore on platforms without POSIX chmod semantics
+    }
     const raw = JSON.parse(fs.readFileSync(p, "utf8"));
     const uiLanguage = ["auto", "zh", "en"].includes(raw?.uiLanguage) ? raw.uiLanguage : DEFAULT_SETTINGS.uiLanguage;
     const readMode = ["auto", "direct", "worker"].includes(raw?.readMode) ? raw.readMode : DEFAULT_SETTINGS.readMode;

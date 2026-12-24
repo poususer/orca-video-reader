@@ -308,11 +308,24 @@ export async function installLocalAsr({
     };
   }
 
-  // Step 1: Check existing plugin venv or candidate Python; otherwise isolate pinned packages in dedicated venv
-  let activePy = "";
-  const checkImport = async (bin) => {
+  // Step 1: Always isolate pinned ASR dependencies inside dedicated ~/.video-understand-mcp/venv
+  // Never reuse unpinned global Python packages or mutate the user's global Python environment.
+  const pinnedMap = Object.fromEntries(
+    PINNED_ASR_PACKAGES.map((spec) => {
+      const [pkg, ver] = spec.split("==");
+      return [pkg, ver];
+    })
+  );
+  const verifyScript = [
+    "import importlib.metadata as m, sherpa_onnx, soundfile, numpy",
+    `expected = ${JSON.stringify(pinnedMap)}`,
+    "assert all(m.version(k) == v for k, v in expected.items())",
+  ].join("; ");
+
+  const checkPinnedVenv = async () => {
+    if (!fs.existsSync(venvPy)) return false;
     try {
-      await execImpl(bin, ["-c", "import sherpa_onnx, soundfile, numpy"], {
+      await execImpl(venvPy, ["-c", verifyScript], {
         timeout: 15_000,
         windowsHide: true,
       });
@@ -322,11 +335,7 @@ export async function installLocalAsr({
     }
   };
 
-  if (fs.existsSync(venvPy) && (await checkImport(venvPy))) {
-    activePy = venvPy;
-  } else if (await checkImport(py)) {
-    activePy = py;
-  } else {
+  if (!(await checkPinnedVenv())) {
     try {
       if (!fs.existsSync(venvPy)) {
         fs.mkdirSync(root, { recursive: true });
@@ -339,14 +348,14 @@ export async function installLocalAsr({
         timeout: 300_000,
         windowsHide: true,
       });
-      activePy = venvPy;
     } catch (e) {
       return {
         ok: false,
-        message: `在独立虚拟环境（${venvDir}）安装 Python 依赖失败：${e?.stderr?.trim() || e?.message || e}`,
+        message: `在独立虚拟环境（${venvDir}）安装固定版本 Python 依赖失败：${e?.stderr?.trim() || e?.message || e}`,
       };
     }
   }
+  const activePy = venvPy;
 
   // Step 2: Download & SHA-256 verify SenseVoice int8 model files (~239MB total)
   const modelDir = path.join(root, "models", SENSEVOICE_MODEL_NAME);

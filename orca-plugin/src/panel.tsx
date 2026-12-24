@@ -38,7 +38,8 @@ type TabId = 'fetch' | 'library' | 'auth'
 type PlatformFilter = 'all' | string
 type PreviewView = 'cleaned' | 'digest' | 'raw'
 
-const MAX_VISIBLE_PLATFORM_CHIPS = 3
+const MAX_CHIPS_WITHOUT_OVERFLOW = 3
+const MAX_CHIPS_WITH_OVERFLOW = 2
 const MORE_PLATFORM_NONE = '__more__'
 const PLATFORM_TIE_ORDER = [
   'bilibili',
@@ -62,6 +63,7 @@ function normalizeSourceType(raw?: string): string {
 const activeTab = atom<TabId>('tab', 'fetch', { persist: 'plugin' })
 const statusAtom = atom<StatusOutput | null>(null)
 const urlInput = atom('')
+const forceAsrAtom = atom(false)
 const fetching = atom(false)
 const fetchResult = atom<UnderstandOutput | null>(null)
 
@@ -340,11 +342,12 @@ async function refreshAll(): Promise<void> {
     set(platformFilter, 'all')
   }
   if (st?.asrInstallState) {
+    const m = getMessages(resolveUiLang((st.settings?.uiLanguage as UiLanguagePref) || 'auto'))
     set(asrInstallingAtom, st.asrInstallState.status === 'running')
     if (st.asrInstallState.status === 'done') {
-      set(asrInstallTipAtom, { ok: true, text: st.asrInstallState.message })
+      set(asrInstallTipAtom, { ok: true, text: m.tipAsrInstallDone })
     } else if (st.asrInstallState.status === 'error') {
-      set(asrInstallTipAtom, { ok: false, text: st.asrInstallState.message })
+      set(asrInstallTipAtom, { ok: false, text: st.asrInstallState.message || m.tipAsrInstallFail })
     }
   }
   if (st?.settings) {
@@ -459,15 +462,17 @@ async function fetchReaderModels(modeOverride?: ReaderMode): Promise<void> {
     if (apiBase) payload.readerApiBase = apiBase
     const apiKey = read(readerApiKeyInputAtom).trim()
     if (apiKey) payload.readerApiKey = apiKey
+    const m = getMessages(read(resolvedLangAtom))
     const res = await plugin.request('reader.listModels', payload)
     if (res.ok) {
       set(readerModelsAtom, res.models || [])
-      set(readerModelsTipAtom, res.message || '')
+      set(readerModelsTipAtom, m.tipModelsFetched((res.models || []).length))
     } else {
-      set(readerModelsTipAtom, res.message || '获取失败')
+      set(readerModelsTipAtom, res.message || m.tipModelsFetchFail)
     }
   } catch (e: any) {
-    set(readerModelsTipAtom, e?.message || '获取失败')
+    const m = getMessages(read(resolvedLangAtom))
+    set(readerModelsTipAtom, e?.message || m.tipModelsFetchFail)
   } finally {
     set(readerModelsBusyAtom, false)
   }
@@ -476,6 +481,7 @@ async function fetchReaderModels(modeOverride?: ReaderMode): Promise<void> {
 async function fetchAsrModels(): Promise<void> {
   set(asrModelsBusyAtom, true)
   set(asrModelsTipAtom, '')
+  const m = getMessages(read(resolvedLangAtom))
   try {
     const payload: { asrProvider?: string; asrApiBase?: string; asrApiKey?: string } = {
       asrProvider: read(asrProviderAtom)
@@ -487,12 +493,12 @@ async function fetchAsrModels(): Promise<void> {
     const res = await plugin.request('asr.listModels', payload)
     if (res.ok) {
       set(asrModelsAtom, res.models || [])
-      set(asrModelsTipAtom, res.message || '')
+      set(asrModelsTipAtom, m.tipModelsFetched((res.models || []).length))
     } else {
-      set(asrModelsTipAtom, res.message || '获取失败')
+      set(asrModelsTipAtom, res.message || m.tipModelsFetchFail)
     }
   } catch (e: any) {
-    set(asrModelsTipAtom, e?.message || '获取失败')
+    set(asrModelsTipAtom, e?.message || m.tipModelsFetchFail)
   } finally {
     set(asrModelsBusyAtom, false)
   }
@@ -503,15 +509,21 @@ async function runDistillCurrent(): Promise<void> {
   if (!cur || read(distillingAtom)) return
   set(distillingAtom, true)
   set(distillTipAtom, null)
+  const m = getMessages(read(resolvedLangAtom))
   try {
     const res = await plugin.request('library.distill', { ref: cur.id }, { timeoutMs: 110_000 })
-    set(distillTipAtom, { ok: res.ok, text: res.message })
+    set(distillTipAtom, {
+      ok: res.ok,
+      text: res.ok
+        ? m.tipDistillDone(res.model || '', res.chars || 0)
+        : (res.message || m.tipDistillFail)
+    })
     if (res.ok) {
       await openPreview(cur.id, 'digest')
       await refreshAll()
     }
   } catch (e: any) {
-    set(distillTipAtom, { ok: false, text: e?.message || '提纯失败' })
+    set(distillTipAtom, { ok: false, text: e?.message || m.tipDistillFail })
   } finally {
     set(distillingAtom, false)
   }
@@ -600,20 +612,23 @@ async function openFetchedResult(): Promise<void> {
 }
 
 async function removeItem(item: LibraryItemSummary): Promise<void> {
+  const m = getMessages(read(resolvedLangAtom))
   const res = await plugin.request('library.remove', { ref: item.id })
   set(pendingRemove, null)
-  set(removeTip, res.ok ? `已删除「${item.title}」` : res.message || '删除失败')
+  set(removeTip, res.ok ? m.tipRemoved(item.title) : res.message || m.tipRemoveFail)
   if (res.ok) await refreshAll()
 }
 
 async function runDedupe(): Promise<void> {
-  set(dedupeTip, '正在扫描重复存档…')
+  const m = getMessages(read(resolvedLangAtom))
+  set(dedupeTip, m.dedupeScanning)
   const res = await plugin.request('library.dedupe')
-  set(dedupeTip, res.message)
+  set(dedupeTip, m.tipDedupeResult(res.removedCount ?? 0, res.keptCount ?? 0))
   await refreshAll()
 }
 
 async function startQrLogin(): Promise<void> {
+  const m = getMessages(read(resolvedLangAtom))
   set(busyAuth, true)
   try {
     const res = await plugin.request('bili.qrStart', undefined, { timeoutMs: 25_000 })
@@ -623,7 +638,7 @@ async function startQrLogin(): Promise<void> {
         qrImageSrc: '',
         qrAscii: '',
         qrPageUrl: '',
-        statusText: res.message || '生成二维码失败',
+        statusText: res.message || m.qrStartFail,
         tone: 'danger'
       })
       return
@@ -633,7 +648,7 @@ async function startQrLogin(): Promise<void> {
       qrImageSrc: res.qrImageSrc || '',
       qrAscii: res.qrAscii || '',
       qrPageUrl: res.qrPageUrl || '',
-      statusText: '请用手机 B 站扫下方二维码（或点下方链接在浏览器打开高清码），确认后点「检查扫码状态」',
+      statusText: m.qrScanHint,
       tone: 'accent'
     })
   } catch (e: any) {
@@ -642,7 +657,7 @@ async function startQrLogin(): Promise<void> {
       qrImageSrc: '',
       qrAscii: '',
       qrPageUrl: '',
-      statusText: e?.message || '获取二维码失败，请重试',
+      statusText: e?.message || m.qrStartFail,
       tone: 'danger'
     })
   } finally {
@@ -653,6 +668,7 @@ async function startQrLogin(): Promise<void> {
 async function pollQrLogin(): Promise<void> {
   const current = read(qrState)
   if (!current?.qrcodeKey) return
+  const m = getMessages(read(resolvedLangAtom))
   set(busyAuth, true)
   try {
     const res = await plugin.request('bili.qrPoll', { qrcodeKey: current.qrcodeKey }, { timeoutMs: 20_000 })
@@ -672,7 +688,7 @@ async function pollQrLogin(): Promise<void> {
       set(qrState, { ...current, statusText: res.message, tone: 'warning' })
     }
   } catch (e: any) {
-    set(qrState, { ...current, statusText: e?.message || '检查扫码状态失败，请重试', tone: 'danger' })
+    set(qrState, { ...current, statusText: e?.message || m.qrPollFail, tone: 'danger' })
   } finally {
     set(busyAuth, false)
   }
@@ -692,11 +708,12 @@ async function logoutBili(): Promise<void> {
 async function registerMcpBot(botName: string): Promise<void> {
   const target = String(botName || '').trim()
   if (!target) return
+  const m = getMessages(read(resolvedLangAtom))
   set(mcpBusyBotAtom, target)
   set(mcpTipAtom, null)
   try {
     const res = await plugin.request('mcp.registerBot', { botName: target })
-    set(mcpTipAtom, { ok: res.ok, text: res.message })
+    set(mcpTipAtom, { ok: res.ok, text: res.ok ? m.tipMcpConnected(target) : res.message })
     if (res.ok) await refreshAll()
   } finally {
     set(mcpBusyBotAtom, null)
@@ -706,11 +723,12 @@ async function registerMcpBot(botName: string): Promise<void> {
 async function unregisterMcpBot(botName: string, toolName?: string): Promise<void> {
   const target = String(botName || '').trim()
   if (!target) return
+  const m = getMessages(read(resolvedLangAtom))
   set(mcpBusyBotAtom, `rm:${target}`)
   set(mcpTipAtom, null)
   try {
     const res = await plugin.request('mcp.unregisterBot', { botName: target, toolName })
-    set(mcpTipAtom, { ok: res.ok, text: res.message })
+    set(mcpTipAtom, { ok: res.ok, text: res.ok ? m.tipMcpDisconnected(target) : res.message })
     if (res.ok) await refreshAll()
   } finally {
     set(mcpBusyBotAtom, null)
@@ -721,11 +739,12 @@ async function registerAllMcpBots(): Promise<void> {
   const bots = read(statusAtom)?.mcp?.bots || []
   const pending = bots.filter((b) => !b.connected).map((b) => b.name)
   if (!pending.length) return
+  const m = getMessages(read(resolvedLangAtom))
   set(mcpBusyBotAtom, '__ALL__')
   set(mcpTipAtom, null)
   try {
     const res = await plugin.request('mcp.registerAllBots', { botNames: pending })
-    set(mcpTipAtom, { ok: res.ok, text: res.message })
+    set(mcpTipAtom, { ok: res.ok, text: res.ok ? m.tipMcpConnectedAll(pending.length) : res.message })
     if (res.ok) await refreshAll()
   } finally {
     set(mcpBusyBotAtom, null)
@@ -733,18 +752,22 @@ async function registerAllMcpBots(): Promise<void> {
 }
 
 async function installOfflineAsr(): Promise<void> {
+  const m = getMessages(read(resolvedLangAtom))
   set(asrInstallingAtom, true)
   set(asrInstallTipAtom, null)
   try {
     const res = await plugin.request('asr.installLocal')
-    set(asrInstallTipAtom, { ok: res.ok, text: res.message })
+    set(asrInstallTipAtom, {
+      ok: res.ok,
+      text: res.status === 'running' ? m.tipAsrInstallStart : (res.ok ? m.tipAsrInstallDone : res.message || m.tipAsrInstallFail)
+    })
     if (res.status !== 'running') {
       set(asrInstallingAtom, false)
       if (res.ok) await refreshAll()
     }
   } catch (e: any) {
     set(asrInstallingAtom, false)
-    set(asrInstallTipAtom, { ok: false, text: e?.message || '启动离线模型安装失败' })
+    set(asrInstallTipAtom, { ok: false, text: e?.message || m.tipAsrInstallFail })
   }
 }
 
@@ -833,7 +856,7 @@ function renderFilterChip(id: PlatformFilter, label: string, active: PlatformFil
   return (
     <Button
       key={id}
-      size="sm"
+      size="xs"
       variant={active === id ? 'solid' : 'ghost'}
       tone={active === id ? 'accent' : 'neutral'}
       onPress={() => setPlatform(id)}
@@ -853,8 +876,9 @@ export default function Panel() {
   const items = read(itemsAtom)
   const platformStats = read(platformStatsAtom)
   const filter = read(platformFilter)
-  const visiblePlatforms = platformStats.slice(0, MAX_VISIBLE_PLATFORM_CHIPS)
-  const overflowPlatforms = platformStats.slice(MAX_VISIBLE_PLATFORM_CHIPS)
+  const chipLimit = platformStats.length > MAX_CHIPS_WITHOUT_OVERFLOW ? MAX_CHIPS_WITH_OVERFLOW : MAX_CHIPS_WITHOUT_OVERFLOW
+  const visiblePlatforms = platformStats.slice(0, chipLimit)
+  const overflowPlatforms = platformStats.slice(chipLimit)
   const isOverflowSelected = overflowPlatforms.some((p) => p.id === filter)
   const preview = read(previewAtom)
   const qr = read(qrState)
@@ -965,27 +989,22 @@ export default function Panel() {
                       placeholder={m.urlPlaceholder}
                       value={read(urlInput)}
                       onChange={(v) => set(urlInput, v)}
-                      onSubmit={() => void runUnderstand(false)}
+                      onSubmit={() => void runUnderstand(read(forceAsrAtom))}
                       disabled={isFetching}
                     />
                     <Row gap="sm" align="center" wrap>
-                      <Button icon="download" disabled={!canFetch} onPress={() => void runUnderstand(false)}>
+                      <Button icon="download" disabled={!canFetch} onPress={() => void runUnderstand(read(forceAsrAtom))}>
                         {isFetching ? m.btnFetching : m.btnFetch}
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        icon="refresh"
-                        disabled={!canFetch}
-                        tooltip={m.btnForceAsrTip}
-                        onPress={() => void runUnderstand(true)}
-                      >
-                        {m.btnForceAsr}
                       </Button>
                     </Row>
                     {isFetching ? <Spinner label={m.spinnerFetching} /> : null}
                     <Separator />
                     <Stack gap="xs">
+                      <Switch
+                        label={m.optForceAsr}
+                        checked={read(forceAsrAtom)}
+                        onChange={(checked) => set(forceAsrAtom, checked)}
+                      />
                       <Switch
                         label={m.optComments}
                         checked={read(fetchCommentsAtom)}
@@ -1416,38 +1435,18 @@ export default function Panel() {
                 </Stack>
               ) : (
                 <Stack gap="md">
-                  <Input
-                    label={m.searchLabel}
-                    labelHidden
-                    type="search"
-                    placeholder={m.searchPlaceholder}
-                    value={read(searchQuery)}
-                    onChange={onSearchInput}
-                  />
-
-                  <Row justify="between" align="center" gap="xs" wrap>
-                    <Row gap="xs" align="center" wrap>
-                      {renderFilterChip('all', m.filterAll, filter)}
-                      {visiblePlatforms.map((p) =>
-                        renderFilterChip(p.id, platformShortLabel(p.id, lang), filter)
-                      )}
-                    </Row>
-                    <Row gap="xs" align="center">
-                      {overflowPlatforms.length > 0 ? (
-                        <Select
-                          label={m.filterMoreLabel}
-                          labelHidden
-                          value={isOverflowSelected ? filter : MORE_PLATFORM_NONE}
-                          options={[
-                            { value: MORE_PLATFORM_NONE, label: m.filterMorePlaceholder(overflowPlatforms.length) },
-                            ...overflowPlatforms.map((p) => ({
-                              value: p.id,
-                              label: `${platformShortLabel(p.id, lang)} (${p.count})`
-                            }))
-                          ]}
-                          onChange={(v) => setPlatform(v === MORE_PLATFORM_NONE ? 'all' : v)}
-                        />
-                      ) : null}
+                  <Box direction="row" align="center" gap="xs">
+                    <Box grow minWidth={0}>
+                      <Input
+                        label={m.searchLabel}
+                        labelHidden
+                        type="search"
+                        placeholder={m.searchPlaceholder}
+                        value={read(searchQuery)}
+                        onChange={onSearchInput}
+                      />
+                    </Box>
+                    <Box shrink={false}>
                       <IconButton
                         icon="layers"
                         label={m.dedupeLabel}
@@ -1456,7 +1455,29 @@ export default function Panel() {
                         size="sm"
                         onPress={() => void runDedupe()}
                       />
-                    </Row>
+                    </Box>
+                  </Box>
+
+                  <Row gap="xs" align="center" wrap>
+                    {renderFilterChip('all', m.filterAll, filter)}
+                    {visiblePlatforms.map((p) =>
+                      renderFilterChip(p.id, platformShortLabel(p.id, lang), filter)
+                    )}
+                    {overflowPlatforms.length > 0 ? (
+                      <Select
+                        label={m.filterMoreLabel}
+                        labelHidden
+                        value={isOverflowSelected ? filter : MORE_PLATFORM_NONE}
+                        options={[
+                          { value: MORE_PLATFORM_NONE, label: m.filterMorePlaceholder(overflowPlatforms.length) },
+                          ...overflowPlatforms.map((p) => ({
+                            value: p.id,
+                            label: `${platformShortLabel(p.id, lang)} (${p.count})`
+                          }))
+                        ]}
+                        onChange={(v) => setPlatform(v === MORE_PLATFORM_NONE ? 'all' : v)}
+                      />
+                    ) : null}
                   </Row>
 
                   {read(dedupeTip) ? (
