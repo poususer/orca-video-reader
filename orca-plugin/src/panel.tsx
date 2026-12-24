@@ -703,6 +703,20 @@ async function registerMcpBot(botName: string): Promise<void> {
   }
 }
 
+async function unregisterMcpBot(botName: string, toolName?: string): Promise<void> {
+  const target = String(botName || '').trim()
+  if (!target) return
+  set(mcpBusyBotAtom, `rm:${target}`)
+  set(mcpTipAtom, null)
+  try {
+    const res = await plugin.request('mcp.unregisterBot', { botName: target, toolName })
+    set(mcpTipAtom, { ok: res.ok, text: res.message })
+    if (res.ok) await refreshAll()
+  } finally {
+    set(mcpBusyBotAtom, null)
+  }
+}
+
 async function registerAllMcpBots(): Promise<void> {
   const bots = read(statusAtom)?.mcp?.bots || []
   const pending = bots.filter((b) => !b.connected).map((b) => b.name)
@@ -1232,7 +1246,20 @@ export default function Panel() {
                               {b.agent ? `${b.name} (${b.agent})` : b.name}
                             </Text>
                             {b.connected ? (
-                              <Badge tone="success">{m.mcpBtnConnected}</Badge>
+                              <Row gap="xs" align="center">
+                                <Badge tone="success">{m.mcpBtnConnected}</Badge>
+                                {b.removable !== false ? (
+                                  <Button
+                                    size="xs"
+                                    variant="ghost"
+                                    tone="danger"
+                                    disabled={read(mcpBusyBotAtom) !== null}
+                                    onPress={() => void unregisterMcpBot(b.name, b.toolName)}
+                                  >
+                                    {read(mcpBusyBotAtom) === `rm:${b.name}` ? m.mcpBtnDisconnecting : m.mcpBtnDisconnect}
+                                  </Button>
+                                ) : null}
+                              </Row>
                             ) : (
                               <Button
                                 size="xs"

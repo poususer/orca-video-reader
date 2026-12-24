@@ -227,8 +227,11 @@ test('i18n: renders English UI when uiLanguage is set to en', async () => {
   await view.unmount()
 })
 
-test('settings tab: supports one-click MCP bot registration and on-demand offline ASR install', async () => {
+test('settings tab: supports one-click MCP bot registration, disconnect, and on-demand offline ASR install', async () => {
   let registeredBot = ''
+  let unregisteredBot = ''
+  let unregisteredTool = ''
+  let connected = false
   let installCalled = false
   const host = mockHost({
     requests: {
@@ -248,7 +251,7 @@ test('settings tab: supports one-click MCP bot registration and on-demand offlin
           command: 'node /opt/vr/src/mcp/server.js',
           orcaCliCommand: 'orca bot tools add "node /opt/vr/src/mcp/server.js" --name video-reader',
           mcpJson: '{"mcpServers":{"video-reader":{"command":"node"}}}',
-          bots: [{ id: 'b1', name: '梅丽', agent: 'antigravity', connected: false }]
+          bots: [{ id: 'b1', name: '梅丽', agent: 'antigravity', connected, toolName: connected ? 'video-reader' : '', removable: connected }]
         },
         settings: {
           uiLanguage: 'zh',
@@ -266,7 +269,14 @@ test('settings tab: supports one-click MCP bot registration and on-demand offlin
       'library.list': () => ({ items: [] }),
       'mcp.registerBot': ({ botName }) => {
         registeredBot = botName
+        connected = true
         return { ok: true, message: `已接入 ${botName}` }
+      },
+      'mcp.unregisterBot': ({ botName, toolName }) => {
+        unregisteredBot = botName
+        unregisteredTool = toolName || ''
+        connected = false
+        return { ok: true, message: `已从 ${botName} 移除 ${unregisteredTool}` }
       },
       'asr.installLocal': () => {
         installCalled = true
@@ -277,6 +287,11 @@ test('settings tab: supports one-click MCP bot registration and on-demand offlin
   const homeView = await mount(panel, { host, persisted: { plugin: { tab: 'fetch' } } })
   await homeView.press({ type: 'Button', text: '接入' })
   assert.equal(registeredBot, '梅丽')
+  assert.ok(homeView.find({ type: 'Button', text: '断开' }))
+  await homeView.press({ type: 'Button', text: '断开' })
+  assert.equal(unregisteredBot, '梅丽')
+  assert.equal(unregisteredTool, 'video-reader')
+  assert.ok(homeView.find({ type: 'Button', text: '接入' }))
   assert.deepEqual(homeView.errors, [])
   assert.deepEqual(homeView.warnings, [])
   await homeView.unmount()

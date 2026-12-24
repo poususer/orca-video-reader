@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -5,14 +6,27 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
-import { listPythonCandidates } from "./asr.js";
+import { listPythonCandidates, pluginVenvPythonPath } from "./asr.js";
 
 const execFileAsync = promisify(execFile);
 
 export const SENSEVOICE_MODEL_NAME = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17";
-const MODEL_FILES = [
-  { name: "tokens.txt", minBytes: 10_000 },
-  { name: "model.int8.onnx", minBytes: 50_000_000 },
+export const PINNED_ASR_PACKAGES = [
+  "sherpa-onnx==2.0.4",
+  "soundfile==0.14.0",
+  "numpy==2.2.6",
+];
+export const MODEL_FILES = [
+  {
+    name: "tokens.txt",
+    minBytes: 10_000,
+    sha256: "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc",
+  },
+  {
+    name: "model.int8.onnx",
+    minBytes: 50_000_000,
+    sha256: "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51",
+  },
 ];
 const MODEL_BASES = [
   `https://huggingface.co/csukuangfj/${SENSEVOICE_MODEL_NAME}/resolve/main`,
@@ -52,6 +66,7 @@ export function buildMcpConfigInfo(pluginRoot) {
   const quotedPath = /\s/.test(serverPath) ? `"${serverPath}"` : serverPath;
   const command = `node ${quotedPath}`;
   const orcaCliCommand = `orca bot tools add '${command}' --name video-reader --bot <YourBotName>`;
+  const orcaCliRemoveCommand = `orca bot tools rm video-reader --bot <YourBotName>`;
   const claudeCliCommand = `claude mcp add video-reader -- node ${quotedPath}`;
   const codexCliCommand = `codex mcp add video-reader -- node ${quotedPath}`;
   const mcpJson = JSON.stringify(
@@ -66,7 +81,18 @@ export function buildMcpConfigInfo(pluginRoot) {
     null,
     2
   );
-  return { serverPath, command, orcaCliCommand, claudeCliCommand, codexCliCommand, mcpJson };
+  return { serverPath, command, orcaCliCommand, orcaCliRemoveCommand, claudeCliCommand, codexCliCommand, mcpJson };
+}
+
+function isVideoReaderTool(t) {
+  const name = String(t?.name || "").toLowerCase();
+  const detail = String(t?.detail || "").toLowerCase();
+  return (
+    name.includes("video-reader") ||
+    name.includes("video-understand") ||
+    detail.includes("video-understand-mcp") ||
+    detail.includes("orca-video-reader")
+  );
 }
 
 export async function listOrcaBots(execImpl = execFileAsync) {
@@ -86,6 +112,8 @@ export async function listOrcaBots(execImpl = execFileAsync) {
         name: String(b.name),
         agent: String(b.agent || ""),
         connected: false,
+        toolName: "",
+        removable: false,
       }));
     await Promise.all(
       list.map(async (bot) => {
@@ -96,20 +124,13 @@ export async function listOrcaBots(execImpl = execFileAsync) {
             windowsHide: true,
           });
           const tParsed = JSON.parse(String(tOut || "{}").trim());
-          const allTools = [
-            ...(Array.isArray(tParsed?.result?.own) ? tParsed.result.own : []),
-            ...(Array.isArray(tParsed?.result?.inherited) ? tParsed.result.inherited : []),
-          ];
-          bot.connected = allTools.some((t) => {
-            const name = String(t?.name || "").toLowerCase();
-            const detail = String(t?.detail || "").toLowerCase();
-            return (
-              name.includes("video-reader") ||
-              name.includes("video-understand") ||
-              detail.includes("video-understand-mcp") ||
-              detail.includes("orca-video-reader")
-            );
-          });
+          const ownTools = Array.isArray(tParsed?.result?.own) ? tParsed.result.own : [];
+          const inheritedTools = Array.isArray(tParsed?.result?.inherited) ? tParsed.result.inherited : [];
+          const ownMatch = ownTools.find(isVideoReaderTool);
+          const inheritedMatch = inheritedTools.find(isVideoReaderTool);
+          bot.connected = Boolean(ownMatch || inheritedMatch);
+          bot.toolName = String(ownMatch?.name || inheritedMatch?.name || "");
+          bot.removable = Boolean(ownMatch);
         } catch {
           // ignore individual bot tool lookup errors
         }
@@ -168,14 +189,58 @@ export async function registerMcpToOrcaBot(botName, pluginRoot, opts = {}) {
   }
 }
 
-export function detectAnyPython(explicitPython = "") {
-  const candidates = listPythonCandidates(explicitPython);
+export async function unregisterMcpFromOrcaBot(botName, opts = {}) {
+  const targetBot = String(botName || "").trim();
+  if (!targetBot) {
+    return { ok: false, message: "请选择目标 Orca Bot" };
+  }
+  const toolName = String(opts.toolName || "video-reader").trim();
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/.test(toolName)) {
+    return { ok: false, message: "无效的 MCP 工具名称" };
+  }
+  const execImpl = opts.execImpl || execFileAsync;
+  const orcaBin = opts.execImpl ? "orca" : detectOrcaCli();
+  try {
+    const { stdout } = await execImpl(
+      orcaBin,
+      ["bot", "tools", "rm", toolName, "--bot", targetBot, "--json"],
+      { encoding: "utf8", timeout: 15_000, windowsHide: true }
+    );
+    const parsed = JSON.parse(String(stdout || "{}").trim() || "{}");
+    if (parsed?.ok === false) {
+      return { ok: false, message: String(parsed?.error?.message || "移除失败") };
+    }
+    return { ok: true, message: `已从 ${targetBot} 移除 ${toolName} MCP 工具` };
+  } catch (e) {
+    return { ok: false, message: e?.stderr?.trim() || e?.message || "调用 orca bot tools rm 失败" };
+  }
+}
+
+export function detectAnyPython(explicitPython = "", dataRoot = "") {
+  const candidates = listPythonCandidates(explicitPython, dataRoot);
   return candidates[0] || "";
 }
 
-async function downloadFileWithMirrors(filename, destPath, minBytes, fetchImpl = fetch) {
+export async function computeFileSha256(filePath) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash("sha256");
+    const rs = fs.createReadStream(filePath);
+    rs.on("data", (chunk) => hash.update(chunk));
+    rs.on("error", reject);
+    rs.on("end", () => resolve(hash.digest("hex")));
+  });
+}
+
+async function downloadFileWithMirrors(fileSpec, destPath, fetchImpl = fetch) {
+  const { name: filename, minBytes, sha256: expectedSha256 } = fileSpec;
   if (fs.existsSync(destPath) && fs.statSync(destPath).size >= minBytes) {
-    return { skipped: true, bytes: fs.statSync(destPath).size };
+    if (!expectedSha256) {
+      return { skipped: true, bytes: fs.statSync(destPath).size };
+    }
+    const existingSha = await computeFileSha256(destPath);
+    if (existingSha === expectedSha256.toLowerCase()) {
+      return { skipped: true, bytes: fs.statSync(destPath).size, sha256: existingSha };
+    }
   }
   fs.mkdirSync(path.dirname(destPath), { recursive: true });
   const partPath = `${destPath}.part`;
@@ -202,8 +267,16 @@ async function downloadFileWithMirrors(filename, destPath, minBytes, fetchImpl =
       if (size < minBytes) {
         throw new Error(`Downloaded ${filename} too small (${size} bytes)`);
       }
+      if (expectedSha256) {
+        const actualSha = await computeFileSha256(partPath);
+        if (actualSha !== expectedSha256.toLowerCase()) {
+          throw new Error(
+            `Checksum mismatch for ${filename}: expected ${expectedSha256}, got ${actualSha}`
+          );
+        }
+      }
       fs.renameSync(partPath, destPath);
-      return { skipped: false, bytes: size, url };
+      return { skipped: false, bytes: size, url, sha256: expectedSha256 || null };
     } catch (e) {
       lastErr = e;
       try {
@@ -216,48 +289,70 @@ async function downloadFileWithMirrors(filename, destPath, minBytes, fetchImpl =
   throw new Error(`下载 ${filename} 失败：${lastErr?.message || "所有镜像均不可达"}`);
 }
 
-export async function installLocalAsr({ dataRoot, pythonPath = "", fetchImpl = fetch, execImpl = execFileAsync } = {}) {
-  const py = detectAnyPython(pythonPath);
+export async function installLocalAsr({
+  dataRoot,
+  pythonPath = "",
+  fetchImpl = fetch,
+  execImpl = execFileAsync,
+  modelFiles = MODEL_FILES,
+} = {}) {
+  const root = dataRoot || path.join(os.homedir(), ".video-understand-mcp");
+  const venvDir = path.join(root, "venv");
+  const venvPy = pluginVenvPythonPath(root);
+
+  const py = detectAnyPython(pythonPath, root);
   if (!py) {
     return {
       ok: false,
-      message: "未检测到 Python 3（请先安装 Python 3.11+，再点击一键安装本机离线模型）",
+      message: "未检测到 Python 3（请先安装 Python 3.10+，再点击一键安装本机离线模型）",
     };
   }
 
-  // Step 1: Check or install Python dependencies
-  let depsReady = false;
-  try {
-    await execImpl(py, ["-c", "import sherpa_onnx, soundfile, numpy"], {
-      timeout: 15_000,
-      windowsHide: true,
-    });
-    depsReady = true;
-  } catch {
-    depsReady = false;
-  }
-
-  if (!depsReady) {
+  // Step 1: Check existing plugin venv or candidate Python; otherwise isolate pinned packages in dedicated venv
+  let activePy = "";
+  const checkImport = async (bin) => {
     try {
-      await execImpl(
-        py,
-        ["-m", "pip", "install", "--quiet", "sherpa-onnx", "soundfile", "numpy"],
-        { timeout: 300_000, windowsHide: true }
-      );
+      await execImpl(bin, ["-c", "import sherpa_onnx, soundfile, numpy"], {
+        timeout: 15_000,
+        windowsHide: true,
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  if (fs.existsSync(venvPy) && (await checkImport(venvPy))) {
+    activePy = venvPy;
+  } else if (await checkImport(py)) {
+    activePy = py;
+  } else {
+    try {
+      if (!fs.existsSync(venvPy)) {
+        fs.mkdirSync(root, { recursive: true });
+        await execImpl(py, ["-m", "venv", venvDir], {
+          timeout: 120_000,
+          windowsHide: true,
+        });
+      }
+      await execImpl(venvPy, ["-m", "pip", "install", "--quiet", ...PINNED_ASR_PACKAGES], {
+        timeout: 300_000,
+        windowsHide: true,
+      });
+      activePy = venvPy;
     } catch (e) {
       return {
         ok: false,
-        message: `安装 Python 依赖（sherpa-onnx / soundfile / numpy）失败：${e?.stderr?.trim() || e?.message || e}`,
+        message: `在独立虚拟环境（${venvDir}）安装 Python 依赖失败：${e?.stderr?.trim() || e?.message || e}`,
       };
     }
   }
 
-  // Step 2: Download SenseVoice int8 model files (~239MB total)
-  const root = dataRoot || path.join(os.homedir(), ".video-understand-mcp");
+  // Step 2: Download & SHA-256 verify SenseVoice int8 model files (~239MB total)
   const modelDir = path.join(root, "models", SENSEVOICE_MODEL_NAME);
   try {
-    for (const f of MODEL_FILES) {
-      await downloadFileWithMirrors(f.name, path.join(modelDir, f.name), f.minBytes, fetchImpl);
+    for (const f of modelFiles) {
+      await downloadFileWithMirrors(f, path.join(modelDir, f.name), fetchImpl);
     }
   } catch (e) {
     return { ok: false, message: e?.message || "下载离线模型失败" };
@@ -265,7 +360,8 @@ export async function installLocalAsr({ dataRoot, pythonPath = "", fetchImpl = f
 
   return {
     ok: true,
-    pythonBin: py,
+    pythonBin: activePy,
+    venvDir,
     modelDir,
     message: `本机离线语音模型已就绪（${modelDir}）`,
   };

@@ -130,7 +130,12 @@ export function saveUserSettings(dataRoot, patch = {}) {
   }
   const p = settingsFilePath(dataRoot);
   fs.mkdirSync(path.dirname(p), { recursive: true });
-  fs.writeFileSync(p, JSON.stringify(next, null, 2) + "\n", "utf8");
+  fs.writeFileSync(p, JSON.stringify(next, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
+  try {
+    fs.chmodSync(p, 0o600);
+  } catch {
+    // ignore on platforms without POSIX chmod semantics
+  }
   return next;
 }
 
