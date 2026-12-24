@@ -36,6 +36,8 @@ export interface McpSetupInfo {
   serverPath: string
   command: string
   orcaCliCommand: string
+  claudeCliCommand?: string
+  codexCliCommand?: string
   mcpJson: string
   bots: OrcaBotSummary[]
 }

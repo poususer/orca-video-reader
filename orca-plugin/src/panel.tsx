@@ -854,6 +854,26 @@ export default function Panel() {
               <Stack gap="md">
                 <Box padding="md" radius="lg" border background="card">
                   <Stack gap="sm">
+                    <Heading level={3}>{m.generalTitle}</Heading>
+                    <Select
+                      label={m.langLabel}
+                      value={read(uiLangPrefAtom)}
+                      options={[
+                        { value: 'auto', label: 'Auto (Follow system locale)' },
+                        { value: 'en', label: 'English' },
+                        { value: 'zh', label: '简体中文' }
+                      ]}
+                      onChange={(v) => {
+                        const nextLang = v as UiLanguagePref
+                        set(uiLangPrefAtom, nextLang)
+                        void saveReadSettings({ uiLanguage: nextLang })
+                      }}
+                    />
+                  </Stack>
+                </Box>
+
+                <Box padding="md" radius="lg" border background="card">
+                  <Stack gap="sm">
                     <Stack gap="none">
                       <Heading level={3}>{m.mcpTitle}</Heading>
                       <Text size="xs" muted>
@@ -887,11 +907,30 @@ export default function Panel() {
                           </Callout>
                         ) : null}
                       </Stack>
+                    ) : st?.mcp?.orcaCliCommand ? (
+                      <Stack gap="xs">
+                        <Text size="xs" muted>
+                          {m.mcpNoBotsHint}
+                        </Text>
+                        <Code block>{st.mcp.orcaCliCommand}</Code>
+                      </Stack>
                     ) : null}
                     {st?.mcp?.mcpJson ? (
-                      <Collapsible title={m.mcpOtherAgents} defaultOpen={!(st.mcp.bots && st.mcp.bots.length > 0)}>
+                      <Collapsible title={m.mcpOtherAgents} defaultOpen={false}>
                         <Stack gap="xs">
-                          <Code block>{st.mcp.orcaCliCommand}</Code>
+                          {st.mcp.claudeCliCommand ? (
+                            <>
+                              <Text size="xs" muted>{m.mcpClaudeHint}</Text>
+                              <Code block>{st.mcp.claudeCliCommand}</Code>
+                            </>
+                          ) : null}
+                          {st.mcp.codexCliCommand ? (
+                            <>
+                              <Text size="xs" muted>{m.mcpCodexHint}</Text>
+                              <Code block>{st.mcp.codexCliCommand}</Code>
+                            </>
+                          ) : null}
+                          <Text size="xs" muted>{m.mcpCursorHint}</Text>
                           <Code block>{st.mcp.mcpJson}</Code>
                         </Stack>
                       </Collapsible>
@@ -915,20 +954,6 @@ export default function Panel() {
                         {m.readAsrDesc}
                       </Text>
                     </Stack>
-                    <Select
-                      label={m.langLabel}
-                      value={read(uiLangPrefAtom)}
-                      options={[
-                        { value: 'auto', label: 'Auto (Follow system locale)' },
-                        { value: 'en', label: 'English' },
-                        { value: 'zh', label: '简体中文' }
-                      ]}
-                      onChange={(v) => {
-                        const nextLang = v as UiLanguagePref
-                        set(uiLangPrefAtom, nextLang)
-                        void saveReadSettings({ uiLanguage: nextLang })
-                      }}
-                    />
                     <Select
                       label={m.readModeLabel}
                       value={read(readModeAtom)}

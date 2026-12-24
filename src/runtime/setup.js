@@ -18,11 +18,41 @@ const MODEL_BASES = [
   `https://hf-mirror.com/csukuangfj/${SENSEVOICE_MODEL_NAME}/resolve/main`,
 ];
 
+export function detectOrcaCli(explicitPath = "") {
+  const candidates = [
+    explicitPath,
+    process.env.ORCA_CLI || "",
+    path.join(os.homedir(), "AppData", "Local", "Programs", "orca", "resources", "bin", "orca.exe"),
+    "/Applications/Orca.app/Contents/Resources/bin/orca",
+    "/usr/local/bin/orca",
+    "/opt/homebrew/bin/orca",
+  ].filter(Boolean);
+
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+
+  try {
+    const cmd = process.platform === "win32" ? "where" : "which";
+    const out = execFileSync(cmd, ["orca"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5000 });
+    const lines = out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    const preferred =
+      (process.platform === "win32" ? lines.find((l) => /\.exe$/i.test(l) && fs.existsSync(l)) : null) ||
+      lines.find((l) => fs.existsSync(l));
+    if (preferred) return preferred;
+  } catch {
+    // ignore
+  }
+  return "orca";
+}
+
 export function buildMcpConfigInfo(pluginRoot) {
   const serverPath = path.join(pluginRoot, "src", "mcp", "server.js").replace(/\\/g, "/");
   const quotedPath = /\s/.test(serverPath) ? `"${serverPath}"` : serverPath;
   const command = `node ${quotedPath}`;
   const orcaCliCommand = `orca bot tools add "${command.replace(/"/g, '\\"')}" --name video-reader`;
+  const claudeCliCommand = `claude mcp add video-reader -- node ${quotedPath}`;
+  const codexCliCommand = `codex mcp add video-reader -- node ${quotedPath}`;
   const mcpJson = JSON.stringify(
     {
       mcpServers: {
@@ -35,12 +65,13 @@ export function buildMcpConfigInfo(pluginRoot) {
     null,
     2
   );
-  return { serverPath, command, orcaCliCommand, mcpJson };
+  return { serverPath, command, orcaCliCommand, claudeCliCommand, codexCliCommand, mcpJson };
 }
 
 export async function listOrcaBots(execImpl = execFileAsync) {
   try {
-    const { stdout } = await execImpl("orca", ["bot", "list", "--json"], {
+    const orcaBin = execImpl === execFileAsync ? detectOrcaCli() : "orca";
+    const { stdout } = await execImpl(orcaBin, ["bot", "list", "--json"], {
       encoding: "utf8",
       timeout: 8000,
       windowsHide: true,
@@ -70,9 +101,10 @@ export async function registerMcpToOrcaBot(botName, pluginRoot, opts = {}) {
   }
   const { command } = buildMcpConfigInfo(pluginRoot);
   const execImpl = opts.execImpl || execFileAsync;
+  const orcaBin = opts.execImpl ? "orca" : detectOrcaCli();
   try {
     const { stdout } = await execImpl(
-      "orca",
+      orcaBin,
       ["bot", "tools", "add", command, "--name", toolName, "--bot", targetBot, "--json"],
       { encoding: "utf8", timeout: 15_000, windowsHide: true }
     );
