@@ -5,6 +5,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import QRCode from 'qrcode'
 import { createStandaloneRuntime } from '../../src/runtime/standalone-ctx.js'
 import { clearBiliSession, createBiliQrLogin, pollBiliQrLogin } from '../../src/runtime/bili-auth.js'
+import { buildMcpConfigInfo, installLocalAsr, listOrcaBots, registerMcpToOrcaBot } from '../../src/runtime/setup.js'
 import { sanitizeUntrusted, scanInjection } from '../../src/core/guard.js'
 import type { LibraryItemSummary, StatusOutput } from './protocol'
 
@@ -54,6 +55,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     const rt = getRuntime()
     const st = rt.status()
     const count = Number(st.engine?.textlib?.items ?? 0)
+    const mcpInfo = buildMcpConfigInfo(PLUGIN_ROOT)
+    const bots = await listOrcaBots()
     return {
       hasBiliCookie: Boolean(st.hasBiliCookie),
       biliUname: String(st.biliAccount?.uname || ''),
@@ -65,6 +68,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       textlibRoot: String(st.textlibRoot || ''),
       itemCount: count,
       bridgeFallbackUrl: String(st.bridgeFallbackUrl || ''),
+      mcp: { ...mcpInfo, bots },
       settings: st.settings as StatusOutput['settings']
     }
   })
@@ -245,5 +249,28 @@ export default function activate(orca: OrcaWorkerApi): void {
     clearBiliSession(rt.sessionPath)
     orca.panels.post('auth.changed', { loggedIn: false, uname: '' })
     return { ok: true, message: '已清除本机保存的 B 站登录态' }
+  })
+
+  orca.panels.handle('mcp.registerBot', async ({ botName }) => {
+    return registerMcpToOrcaBot(String(botName || '').trim(), PLUGIN_ROOT)
+  })
+
+  let asrInstallInFlight: Promise<{ ok: boolean; message: string }> | null = null
+  orca.panels.handle('asr.installLocal', async () => {
+    if (asrInstallInFlight) return asrInstallInFlight
+    asrInstallInFlight = (async () => {
+      try {
+        const rt = getRuntime()
+        const st = rt.status()
+        const res = await installLocalAsr({ dataRoot: st.dataRoot })
+        if (res.ok) {
+          cachedRuntime = null // refresh cached python/model detection on next status.get
+        }
+        return { ok: Boolean(res.ok), message: String(res.message || '') }
+      } finally {
+        asrInstallInFlight = null
+      }
+    })()
+    return asrInstallInFlight
   })
 }

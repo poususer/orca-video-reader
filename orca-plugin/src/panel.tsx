@@ -116,6 +116,11 @@ const asrModelAtom = atom('FunAudioLLM/SenseVoiceSmall')
 const asrApiKeyInputAtom = atom('')
 const hasAsrApiKeyAtom = atom(false)
 const settingsSavedTip = atom('')
+const selectedBotAtom = atom('')
+const mcpBusyAtom = atom(false)
+const mcpTipAtom = atom<{ ok: boolean; text: string } | null>(null)
+const asrInstallingAtom = atom(false)
+const asrInstallTipAtom = atom<{ ok: boolean; text: string } | null>(null)
 
 const qrState = atom<{
   qrcodeKey: string
@@ -163,6 +168,9 @@ async function refreshAll(): Promise<void> {
   ])
   set(statusAtom, st)
   set(allItemsAtom, lib.items)
+  if (st?.mcp?.bots?.length && !read(selectedBotAtom)) {
+    set(selectedBotAtom, st.mcp.bots[0].name)
+  }
   if (st?.settings) {
     set(uiLangPrefAtom, (st.settings.uiLanguage as UiLanguagePref) || 'auto')
     set(readModeAtom, st.settings.readMode)
@@ -384,6 +392,31 @@ async function logoutBili(): Promise<void> {
     await refreshAll()
   } finally {
     set(busyAuth, false)
+  }
+}
+
+async function registerMcpBot(): Promise<void> {
+  const botName = read(selectedBotAtom).trim()
+  if (!botName) return
+  set(mcpBusyAtom, true)
+  set(mcpTipAtom, null)
+  try {
+    const res = await plugin.request('mcp.registerBot', { botName })
+    set(mcpTipAtom, { ok: res.ok, text: res.message })
+  } finally {
+    set(mcpBusyAtom, false)
+  }
+}
+
+async function installOfflineAsr(): Promise<void> {
+  set(asrInstallingAtom, true)
+  set(asrInstallTipAtom, null)
+  try {
+    const res = await plugin.request('asr.installLocal', undefined, { timeoutMs: 120_000 })
+    set(asrInstallTipAtom, { ok: res.ok, text: res.message })
+    if (res.ok) await refreshAll()
+  } finally {
+    set(asrInstallingAtom, false)
   }
 }
 
@@ -819,6 +852,53 @@ export default function Panel() {
           <Tab value="auth" label={m.tabSettings} icon="settings">
             <Box paddingY="sm">
               <Stack gap="md">
+                <Box padding="md" radius="lg" border background="card">
+                  <Stack gap="sm">
+                    <Stack gap="none">
+                      <Heading level={3}>{m.mcpTitle}</Heading>
+                      <Text size="xs" muted>
+                        {m.mcpDesc}
+                      </Text>
+                    </Stack>
+                    {st?.mcp?.bots && st.mcp.bots.length > 0 ? (
+                      <Stack gap="sm">
+                        <Select
+                          label={m.mcpBotSelectLabel}
+                          value={read(selectedBotAtom) || st.mcp.bots[0].name}
+                          options={st.mcp.bots.map((b) => ({
+                            value: b.name,
+                            label: b.agent ? `${b.name} (${b.agent})` : b.name
+                          }))}
+                          onChange={(v) => set(selectedBotAtom, v)}
+                        />
+                        <Row gap="sm" align="center" wrap>
+                          <Button
+                            size="sm"
+                            icon="link"
+                            disabled={read(mcpBusyAtom)}
+                            onPress={() => void registerMcpBot()}
+                          >
+                            {read(mcpBusyAtom) ? m.mcpBtnRegistering : m.mcpBtnRegister}
+                          </Button>
+                        </Row>
+                        {read(mcpTipAtom) ? (
+                          <Callout tone={read(mcpTipAtom)?.ok ? 'success' : 'danger'}>
+                            <Text size="xs">{read(mcpTipAtom)?.text}</Text>
+                          </Callout>
+                        ) : null}
+                      </Stack>
+                    ) : null}
+                    {st?.mcp?.mcpJson ? (
+                      <Collapsible title={m.mcpOtherAgents} defaultOpen={!(st.mcp.bots && st.mcp.bots.length > 0)}>
+                        <Stack gap="xs">
+                          <Code block>{st.mcp.orcaCliCommand}</Code>
+                          <Code block>{st.mcp.mcpJson}</Code>
+                        </Stack>
+                      </Collapsible>
+                    ) : null}
+                  </Stack>
+                </Box>
+
                 {lang === 'zh' ? (
                   biliAccountCard
                 ) : (
@@ -970,6 +1050,30 @@ export default function Panel() {
                         {st?.asrLocalReady ? m.badgeReady : m.badgeMissing}
                       </Badge>
                     </Row>
+                    {!st?.asrLocalReady ? (
+                      <Stack gap="xs">
+                        <Text size="xs" muted>
+                          {m.asrInstallNote}
+                        </Text>
+                        <Row>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            icon="download"
+                            disabled={read(asrInstallingAtom)}
+                            onPress={() => void installOfflineAsr()}
+                          >
+                            {read(asrInstallingAtom) ? m.asrInstalling : m.asrInstallBtn}
+                          </Button>
+                        </Row>
+                        {read(asrInstallingAtom) ? <Spinner label={m.asrInstalling} /> : null}
+                        {read(asrInstallTipAtom) ? (
+                          <Callout tone={read(asrInstallTipAtom)?.ok ? 'success' : 'danger'}>
+                            <Text size="xs">{read(asrInstallTipAtom)?.text}</Text>
+                          </Callout>
+                        ) : null}
+                      </Stack>
+                    ) : null}
                     <Separator />
                     <Row justify="between" align="center">
                       <Text size="sm" muted>

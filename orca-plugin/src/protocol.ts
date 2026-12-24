@@ -26,6 +26,20 @@ export interface ReadSettings {
   asrApiKey?: string
 }
 
+export interface OrcaBotSummary {
+  id: string
+  name: string
+  agent: string
+}
+
+export interface McpSetupInfo {
+  serverPath: string
+  command: string
+  orcaCliCommand: string
+  mcpJson: string
+  bots: OrcaBotSummary[]
+}
+
 export interface StatusOutput {
   hasBiliCookie: boolean
   biliUname: string
@@ -37,6 +51,7 @@ export interface StatusOutput {
   textlibRoot: string
   itemCount: number
   bridgeFallbackUrl: string
+  mcp?: McpSetupInfo
   settings: ReadSettings
 }
 
@@ -117,6 +132,8 @@ declare module 'orca' {
     'bili.qrStart': { output: QrStartOutput }
     'bili.qrPoll': { input: { qrcodeKey: string }; output: QrPollOutput }
     'bili.logout': { output: { ok: boolean; message: string } }
+    'mcp.registerBot': { input: { botName: string }; output: { ok: boolean; message: string } }
+    'asr.installLocal': { output: { ok: boolean; message: string } }
   }
   interface PluginPanelEvents {
     'library.changed': { itemCount: number }
