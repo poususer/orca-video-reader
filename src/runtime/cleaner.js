@@ -14,6 +14,11 @@ export const DEFAULT_SETTINGS = {
   asrApiBase: "https://api.siliconflow.cn/v1",
   asrApiKey: "",
   asrModel: "FunAudioLLM/SenseVoiceSmall",
+  readerMode: "off", // "off" | "cli_codex" | "cli_agy" | "cli_claude" | "http"
+  readerModel: "",
+  readerApiBase: "",
+  readerApiKey: "",
+  readerReuseAsrKey: true,
 };
 
 export function settingsFilePath(dataRoot) {
@@ -39,7 +44,31 @@ export function loadUserSettings(dataRoot) {
     const asrApiBase = typeof raw?.asrApiBase === "string" && raw.asrApiBase.trim() ? raw.asrApiBase.trim() : DEFAULT_SETTINGS.asrApiBase;
     const asrApiKey = typeof raw?.asrApiKey === "string" ? raw.asrApiKey.trim() : "";
     const asrModel = typeof raw?.asrModel === "string" && raw.asrModel.trim() ? raw.asrModel.trim() : DEFAULT_SETTINGS.asrModel;
-    return { uiLanguage, readMode, workerThresholdChars, douyinMatchBilibili, fetchComments, fetchDanmaku, asrMode, asrProvider, asrApiBase, asrApiKey, asrModel };
+    const readerMode = ["off", "cli_codex", "cli_agy", "cli_claude", "http"].includes(raw?.readerMode)
+      ? raw.readerMode
+      : DEFAULT_SETTINGS.readerMode;
+    const readerModel = typeof raw?.readerModel === "string" ? raw.readerModel.trim() : "";
+    const readerApiBase = typeof raw?.readerApiBase === "string" ? raw.readerApiBase.trim() : "";
+    const readerApiKey = typeof raw?.readerApiKey === "string" ? raw.readerApiKey.trim() : "";
+    const readerReuseAsrKey = typeof raw?.readerReuseAsrKey === "boolean" ? raw.readerReuseAsrKey : DEFAULT_SETTINGS.readerReuseAsrKey;
+    return {
+      uiLanguage,
+      readMode,
+      workerThresholdChars,
+      douyinMatchBilibili,
+      fetchComments,
+      fetchDanmaku,
+      asrMode,
+      asrProvider,
+      asrApiBase,
+      asrApiKey,
+      asrModel,
+      readerMode,
+      readerModel,
+      readerApiBase,
+      readerApiKey,
+      readerReuseAsrKey,
+    };
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
@@ -84,6 +113,21 @@ export function saveUserSettings(dataRoot, patch = {}) {
   if (typeof patch.asrModel === "string" && patch.asrModel.trim()) {
     next.asrModel = patch.asrModel.trim();
   }
+  if (patch.readerMode && ["off", "cli_codex", "cli_agy", "cli_claude", "http"].includes(patch.readerMode)) {
+    next.readerMode = patch.readerMode;
+  }
+  if (typeof patch.readerModel === "string") {
+    next.readerModel = patch.readerModel.trim();
+  }
+  if (typeof patch.readerApiBase === "string") {
+    next.readerApiBase = patch.readerApiBase.trim();
+  }
+  if (typeof patch.readerApiKey === "string") {
+    next.readerApiKey = patch.readerApiKey.trim();
+  }
+  if (typeof patch.readerReuseAsrKey === "boolean") {
+    next.readerReuseAsrKey = patch.readerReuseAsrKey;
+  }
   const p = settingsFilePath(dataRoot);
   fs.mkdirSync(path.dirname(p), { recursive: true });
   fs.writeFileSync(p, JSON.stringify(next, null, 2) + "\n", "utf8");
@@ -104,6 +148,11 @@ export function toPublicSettings(settings) {
     asrApiBase: s.asrApiBase || DEFAULT_SETTINGS.asrApiBase,
     asrModel: s.asrModel || DEFAULT_SETTINGS.asrModel,
     hasAsrApiKey: Boolean(s.asrApiKey || process.env.ASR_API_KEY),
+    readerMode: s.readerMode || "off",
+    readerModel: s.readerModel || "",
+    readerApiBase: s.readerApiBase || "",
+    readerReuseAsrKey: s.readerReuseAsrKey !== false,
+    hasReaderApiKey: Boolean(s.readerApiKey),
   };
 }
 

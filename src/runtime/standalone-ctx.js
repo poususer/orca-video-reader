@@ -21,6 +21,7 @@ import {
   toPublicSettings,
 } from "./cleaner.js";
 import { detectYtDlp, extractHttpUrl, fetchViaYtDlp, isBiliOrDouyinSource } from "./ytdlp.js";
+import { detectReaderClis, runQuarantinedReader } from "./reader.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
@@ -217,6 +218,53 @@ export function createStandaloneRuntime(overrides = {}) {
     return null;
   }
 
+  async function distill(ref, opts = {}) {
+    const found = engine.textlib.show(String(ref || "").trim());
+    if (!found || !found.path || !fs.existsSync(found.path)) {
+      throw new Error(`未找到存档：${ref}`);
+    }
+    const settings = loadUserSettings(dataRoot);
+    // Feed MCP-isolated cleaned transcript (comments & danmaku excluded by default) to the tool-less reader
+    const cleaned = cleanTranscriptMarkdown(found.text, found.entry.source_type, { include: ["description"] });
+    const out = await runQuarantinedReader({
+      settings,
+      id: found.entry.id,
+      title: found.entry.title || found.entry.id,
+      content: cleaned,
+      fetchImpl: opts.fetchImpl,
+      clis: opts.clis,
+      spawnImpl: opts.spawnImpl,
+    });
+    const saved = saveDigest(textlibRoot, found.entry.id, out.digest);
+    return {
+      ok: true,
+      id: found.entry.id,
+      path: saved.path,
+      chars: saved.chars,
+      provider: out.provider,
+      model: out.model,
+      digest: out.digest,
+    };
+  }
+
+  async function maybeAutoDistill(archive, chars, settings, injectionHint) {
+    if (!archive?.id) return null;
+    const existing = loadDigest(textlibRoot, archive.id);
+    if (existing) return existing;
+    if (!settings?.readerMode || settings.readerMode === "off") return null;
+    const threshold = Number(settings.workerThresholdChars) || 5000;
+    const mode = settings.readMode || "auto";
+    const shouldRun = Boolean(injectionHint?.flagged) || mode === "worker" || (mode === "auto" && chars > threshold);
+    if (!shouldRun) return null;
+    try {
+      await distill(archive.id);
+      return loadDigest(textlibRoot, archive.id);
+    } catch (e) {
+      ctx.logger.warn(`quarantined reader auto-distill skipped: ${e?.message || e}`);
+      return null;
+    }
+  }
+
   async function understand(source, opts = {}) {
     const target = String(source || "").trim();
     if (!target) throw new Error("缺少 source（支持 B 站 / 抖音 / YouTube / X / TikTok 等视频链接或 BV 号）");
@@ -273,8 +321,8 @@ export function createStandaloneRuntime(overrides = {}) {
           }
         : findArchiveForUrl(r.meta.sourceUrl, r.meta.title);
       const settings = loadUserSettings(dataRoot);
-      const digestInfo = archive?.id ? loadDigest(textlibRoot, archive.id) : null;
       const injectionHint = scanInjection(r.text);
+      const digestInfo = await maybeAutoDistill(archive, r.text.length, settings, injectionHint);
       return {
         ok: true,
         via: "yt-dlp",
@@ -298,8 +346,8 @@ export function createStandaloneRuntime(overrides = {}) {
       const text = r?.transcript?.text ? String(r.transcript.text) : "";
       const archive = findArchiveForUrl(r?.meta?.sourceUrl || target, r?.meta?.title || "");
       const settings = loadUserSettings(dataRoot);
-      const digestInfo = archive?.id ? loadDigest(textlibRoot, archive.id) : null;
       const injectionHint = scanInjection(text);
+      const digestInfo = await maybeAutoDistill(archive, text.length, settings, injectionHint);
       return {
         ok: true,
         via: "standalone",
@@ -366,6 +414,7 @@ export function createStandaloneRuntime(overrides = {}) {
       ffmpeg: ffmpegBin || null,
       ytDlp: ytDlpBin || null,
       asr: asrService.status(),
+      readerClis: detectReaderClis(),
       textlibRoot,
       dataRoot,
       bridgeFallbackUrl: bridgeUrl || null,
@@ -384,6 +433,7 @@ export function createStandaloneRuntime(overrides = {}) {
     updateSettings: (patch) => toPublicSettings(saveUserSettings(dataRoot, patch)),
     getDigest: (id) => loadDigest(textlibRoot, id),
     saveDigest: (id, content) => saveDigest(textlibRoot, id, content),
+    distill,
     cleanMarkdown: (raw, sourceType, opts) => cleanTranscriptMarkdown(raw, sourceType, opts),
     dedupe: () => dedupeTextlib(engine.textlib),
     understand,

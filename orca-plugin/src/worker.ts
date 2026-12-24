@@ -71,6 +71,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       asrLocalReady: Boolean(st.asr?.localReady),
       asrCloudReady: Boolean(st.asr?.cloudReady),
       asrInstallState,
+      readerClis: st.readerClis as StatusOutput['readerClis'],
       textlibRoot: String(st.textlibRoot || ''),
       itemCount: count,
       bridgeFallbackUrl: String(st.bridgeFallbackUrl || ''),
@@ -214,6 +215,24 @@ export default function activate(orca: OrcaWorkerApi): void {
     const st = rt.status()
     orca.panels.post('library.changed', { itemCount: Number(st.engine?.textlib?.items ?? 0) })
     return { ok: true, message: `已将 ${out.id} 移入回收站` }
+  })
+
+  orca.panels.handle('library.distill', async ({ ref }) => {
+    try {
+      const rt = getRuntime()
+      const out = await rt.distill(String(ref || '').trim())
+      const st = rt.status()
+      orca.panels.post('library.changed', { itemCount: Number(st.engine?.textlib?.items ?? 0) })
+      return {
+        ok: true,
+        provider: out.provider,
+        model: out.model,
+        chars: out.chars,
+        message: `提纯完成（${out.model} · ${out.chars} 字）`
+      }
+    } catch (e: any) {
+      return { ok: false, message: e?.message || '内置阅读脑提纯失败' }
+    }
   })
 
   orca.panels.handle('bili.qrStart', async () => {

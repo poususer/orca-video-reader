@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "video-reader",
   "name": "Video Reader",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Read YouTube, X, TikTok, Bilibili, Douyin & 1000+ video sites into a searchable local note library with dual-mode ASR and prompt-injection defense.",
   "engines": {
     "orca": ">=1.4.246"

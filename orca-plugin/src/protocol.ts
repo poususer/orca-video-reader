@@ -11,6 +11,8 @@ export interface LibraryItemSummary {
   hasDigest: boolean
 }
 
+export type ReaderMode = 'off' | 'cli_codex' | 'cli_agy' | 'cli_claude' | 'http'
+
 export interface ReadSettings {
   uiLanguage?: 'auto' | 'zh' | 'en'
   readMode: 'auto' | 'direct' | 'worker'
@@ -24,6 +26,18 @@ export interface ReadSettings {
   asrModel: string
   hasAsrApiKey: boolean
   asrApiKey?: string
+  readerMode?: ReaderMode
+  readerModel?: string
+  readerApiBase?: string
+  readerReuseAsrKey?: boolean
+  hasReaderApiKey?: boolean
+  readerApiKey?: string
+}
+
+export interface ReaderCliStatus {
+  codex: { ready: boolean; path: string | null }
+  agy: { ready: boolean; path: string | null }
+  claude: { ready: boolean; path: string | null }
 }
 
 export interface OrcaBotSummary {
@@ -57,6 +71,7 @@ export interface StatusOutput {
   asrLocalReady: boolean
   asrCloudReady: boolean
   asrInstallState?: AsrInstallState
+  readerClis?: ReaderCliStatus
   textlibRoot: string
   itemCount: number
   bridgeFallbackUrl: string
@@ -137,6 +152,10 @@ declare module 'orca' {
     'library.remove': {
       input: { ref: string }
       output: { ok: boolean; message: string }
+    }
+    'library.distill': {
+      input: { ref: string }
+      output: { ok: boolean; provider?: string; model?: string; chars?: number; message: string }
     }
     'bili.qrStart': { output: QrStartOutput }
     'bili.qrPoll': { input: { qrcodeKey: string }; output: QrPollOutput }
