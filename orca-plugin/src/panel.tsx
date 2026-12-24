@@ -1539,9 +1539,12 @@ export default function Panel() {
                       </Badge>
                     </Row>
                     {!st?.ffmpegReady || !st?.ytDlpReady ? (
-                      <Text size="xs" muted>
-                        {m.installHint}
-                      </Text>
+                      <Stack gap="xs">
+                        <Text size="xs" muted>
+                          {m.installHint}
+                        </Text>
+                        <Code block>{m.installHintCmd}</Code>
+                      </Stack>
                     ) : null}
                     <Separator />
                     <Row justify="between" align="center">

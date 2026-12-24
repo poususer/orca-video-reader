@@ -74,7 +74,7 @@ test("MCP server supports initialize, tools/list, video_status, and blocks local
       capabilities: {},
       clientInfo: { name: "test-client", version: "1.0.0" },
     });
-    assert.equal(init.result.serverInfo.name, "video-understand-mcp");
+    assert.equal(init.result.serverInfo.name, "video-reader");
 
     const list = await client.request("tools/list");
     const names = list.result.tools.map((t) => t.name);
