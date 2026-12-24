@@ -50,7 +50,7 @@ export function buildMcpConfigInfo(pluginRoot) {
   const serverPath = path.join(pluginRoot, "src", "mcp", "server.js").replace(/\\/g, "/");
   const quotedPath = /\s/.test(serverPath) ? `"${serverPath}"` : serverPath;
   const command = `node ${quotedPath}`;
-  const orcaCliCommand = `orca bot tools add "${command.replace(/"/g, '\\"')}" --name video-reader`;
+  const orcaCliCommand = `orca bot tools add '${command}' --name video-reader --bot <YourBotName>`;
   const claudeCliCommand = `claude mcp add video-reader -- node ${quotedPath}`;
   const codexCliCommand = `codex mcp add video-reader -- node ${quotedPath}`;
   const mcpJson = JSON.stringify(

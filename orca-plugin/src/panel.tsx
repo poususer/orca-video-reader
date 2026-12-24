@@ -171,6 +171,14 @@ async function refreshAll(): Promise<void> {
   if (st?.mcp?.bots?.length && !read(selectedBotAtom)) {
     set(selectedBotAtom, st.mcp.bots[0].name)
   }
+  if (st?.asrInstallState) {
+    set(asrInstallingAtom, st.asrInstallState.status === 'running')
+    if (st.asrInstallState.status === 'done') {
+      set(asrInstallTipAtom, { ok: true, text: st.asrInstallState.message })
+    } else if (st.asrInstallState.status === 'error') {
+      set(asrInstallTipAtom, { ok: false, text: st.asrInstallState.message })
+    }
+  }
   if (st?.settings) {
     set(uiLangPrefAtom, (st.settings.uiLanguage as UiLanguagePref) || 'auto')
     set(readModeAtom, st.settings.readMode)
@@ -412,11 +420,15 @@ async function installOfflineAsr(): Promise<void> {
   set(asrInstallingAtom, true)
   set(asrInstallTipAtom, null)
   try {
-    const res = await plugin.request('asr.installLocal', undefined, { timeoutMs: 120_000 })
+    const res = await plugin.request('asr.installLocal')
     set(asrInstallTipAtom, { ok: res.ok, text: res.message })
-    if (res.ok) await refreshAll()
-  } finally {
+    if (res.status !== 'running') {
+      set(asrInstallingAtom, false)
+      if (res.ok) await refreshAll()
+    }
+  } catch (e: any) {
     set(asrInstallingAtom, false)
+    set(asrInstallTipAtom, { ok: false, text: e?.message || '启动离线模型安装失败' })
   }
 }
 

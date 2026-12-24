@@ -17,13 +17,19 @@ export function detectPythonWithSherpa(explicitPython = "") {
   const candidates = [
     explicitPython,
     process.env.ASR_PYTHON_PATH || "",
+    "/opt/homebrew/bin/python3",
+    "/usr/local/bin/python3",
+    "/usr/bin/python3",
     path.join(os.homedir(), "AppData", "Local", "Programs", "Python", "Python313", "python.exe"),
+    path.join(os.homedir(), "AppData", "Local", "Programs", "Python", "Python312", "python.exe"),
+    path.join(os.homedir(), "AppData", "Local", "Programs", "Python", "Python311", "python.exe"),
     path.join(os.homedir(), "AppData", "Roaming", "uv", "venv", "Scripts", "python.exe"),
+    "python3",
     "python",
   ].filter(Boolean);
 
   for (const py of candidates) {
-    if (py !== "python" && !fs.existsSync(py)) continue;
+    if (py !== "python" && py !== "python3" && !fs.existsSync(py)) continue;
     try {
       execFileSync(py, ["-c", "import sherpa_onnx"], {
         stdio: "ignore",

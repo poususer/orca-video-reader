@@ -51,6 +51,11 @@ function mapSummary(raw: Record<string, any>, hasDigest: boolean): LibraryItemSu
 }
 
 export default function activate(orca: OrcaWorkerApi): void {
+  let asrInstallState: { status: 'idle' | 'running' | 'done' | 'error'; message: string } = {
+    status: 'idle',
+    message: ''
+  }
+
   orca.panels.handle('status.get', async (): Promise<StatusOutput> => {
     const rt = getRuntime()
     const st = rt.status()
@@ -65,6 +70,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       ytDlpReady: Boolean(st.ytDlp),
       asrLocalReady: Boolean(st.asr?.localReady),
       asrCloudReady: Boolean(st.asr?.cloudReady),
+      asrInstallState,
       textlibRoot: String(st.textlibRoot || ''),
       itemCount: count,
       bridgeFallbackUrl: String(st.bridgeFallbackUrl || ''),
@@ -255,22 +261,29 @@ export default function activate(orca: OrcaWorkerApi): void {
     return registerMcpToOrcaBot(String(botName || '').trim(), PLUGIN_ROOT)
   })
 
-  let asrInstallInFlight: Promise<{ ok: boolean; message: string }> | null = null
   orca.panels.handle('asr.installLocal', async () => {
-    if (asrInstallInFlight) return asrInstallInFlight
-    asrInstallInFlight = (async () => {
-      try {
-        const rt = getRuntime()
-        const st = rt.status()
-        const res = await installLocalAsr({ dataRoot: st.dataRoot })
+    if (asrInstallState.status === 'running') {
+      return { ok: true, status: 'running' as const, message: asrInstallState.message || '正在后台安装本机离线模型…' }
+    }
+    const rt = getRuntime()
+    const st = rt.status()
+    asrInstallState = { status: 'running', message: '已在后台启动安装（约 1–3 分钟），完成后将自动刷新状态' }
+    void installLocalAsr({ dataRoot: st.dataRoot })
+      .then((res) => {
         if (res.ok) {
-          cachedRuntime = null // refresh cached python/model detection on next status.get
+          cachedRuntime = null
+          asrInstallState = { status: 'done', message: String(res.message || '本机离线语音模型已就绪') }
+        } else {
+          asrInstallState = { status: 'error', message: String(res.message || '安装失败') }
         }
-        return { ok: Boolean(res.ok), message: String(res.message || '') }
-      } finally {
-        asrInstallInFlight = null
-      }
-    })()
-    return asrInstallInFlight
+        const nextRt = getRuntime()
+        const nextCount = Number(nextRt.status().engine?.textlib?.items ?? 0)
+        orca.panels.post('library.changed', { itemCount: nextCount })
+      })
+      .catch((e: any) => {
+        asrInstallState = { status: 'error', message: e?.message || '安装过程异常中止' }
+        orca.panels.post('library.changed', { itemCount: Number(st.engine?.textlib?.items ?? 0) })
+      })
+    return { ok: true, status: 'running' as const, message: asrInstallState.message }
   })
 }
