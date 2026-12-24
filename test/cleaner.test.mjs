@@ -9,8 +9,10 @@ import {
   dedupeTextlib,
   loadDigest,
   loadUserSettings,
+  maskApiKey,
   saveDigest,
   saveUserSettings,
+  toPublicSettings,
 } from "../src/runtime/cleaner.js";
 
 test("cleanTranscriptMarkdown strips fake summary and merges fragmented Bilibili timestamps", () => {
@@ -90,11 +92,13 @@ test("settings persistence, digest reuse, and read strategy follow custom thresh
       asrProvider: "openai",
       asrApiBase: "https://api.siliconflow.cn/v1",
       asrApiKey: "",
+      asrApiKeys: {},
       asrModel: "FunAudioLLM/SenseVoiceSmall",
       readerMode: "off",
       readerModel: "",
       readerApiBase: "",
       readerApiKey: "",
+      readerApiKeys: {},
       readerReuseAsrKey: true,
     });
     const updated = saveUserSettings(tmpDir, {
@@ -120,6 +124,31 @@ test("settings persistence, digest reuse, and read strategy follow custom thresh
     assert.equal(loaded.path, saved.path);
     const s3 = buildReadStrategy(9000, updated, loaded);
     assert.equal(s3.recommendedReadMode, "use_digest");
+
+    // Per-platform API key slots preserve previous keys when switching providers, and toPublicSettings only exposes masked previews
+    saveUserSettings(tmpDir, {
+      asrProvider: "openai",
+      asrApiBase: "https://api.siliconflow.cn/v1",
+      asrApiKey: "sk-sf-secret-1111abcd",
+    });
+    saveUserSettings(tmpDir, {
+      asrProvider: "dashscope",
+      asrApiBase: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      asrApiKey: "sk-ds-secret-2222wxyz",
+    });
+    const backToSf = saveUserSettings(tmpDir, {
+      asrProvider: "openai",
+      asrApiBase: "https://api.siliconflow.cn/v1",
+    });
+    assert.equal(backToSf.asrApiKey, "sk-sf-secret-1111abcd");
+    assert.equal(backToSf.asrApiKeys.dashscope, "sk-ds-secret-2222wxyz");
+
+    const pub = toPublicSettings(backToSf);
+    assert.equal(pub.asrApiKeyMasked, maskApiKey("sk-sf-secret-1111abcd"));
+    assert.equal(pub.asrApiKeyMasked, "sk-sf••••••abcd");
+    assert.equal(pub.asrApiKeysMasked.dashscope, "sk-ds••••••wxyz");
+    assert.equal("asrApiKey" in pub, false);
+    assert.equal("asrApiKeys" in pub, false);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

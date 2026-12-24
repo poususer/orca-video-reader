@@ -128,6 +128,18 @@ test("runCliQuarantinedReader isolates execution in an empty temp dir with tool-
   for (const c of calls) {
     assert.equal(fs.existsSync(c.cwd), false);
   }
+
+  // cli_agy must strictly refuse Windows .cmd/.bat shims when untrusted text is passed in argv
+  await assert.rejects(
+    () =>
+      runCliQuarantinedReader({
+        mode: "cli_agy",
+        input,
+        clis: { agy: { ready: true, path: "C:\\fake\\agy.cmd" } },
+        spawnImpl: mockSpawn,
+      }),
+    /cmd\.exe|\.cmd\/\.bat/i
+  );
 });
 
 test("parseAndFormatQuarantinedDigest neutralizes tracking images inside model output", () => {

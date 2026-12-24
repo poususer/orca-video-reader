@@ -38,7 +38,8 @@ type TabId = 'fetch' | 'library' | 'auth'
 type PlatformFilter = 'all' | string
 type PreviewView = 'cleaned' | 'digest' | 'raw'
 
-const MAX_VISIBLE_PLATFORM_CHIPS = 3
+const MAX_CHIPS_WITHOUT_OVERFLOW = 3
+const MAX_CHIPS_WITH_OVERFLOW = 2
 const MORE_PLATFORM_NONE = '__more__'
 const PLATFORM_TIE_ORDER = [
   'bilibili',
@@ -62,6 +63,7 @@ function normalizeSourceType(raw?: string): string {
 const activeTab = atom<TabId>('tab', 'fetch', { persist: 'plugin' })
 const statusAtom = atom<StatusOutput | null>(null)
 const urlInput = atom('')
+const forceAsrAtom = atom(false)
 const fetching = atom(false)
 const fetchResult = atom<UnderstandOutput | null>(null)
 
@@ -251,6 +253,8 @@ const asrModelsBusyAtom = atom(false)
 const asrModelsTipAtom = atom('')
 const asrApiKeyInputAtom = atom('')
 const hasAsrApiKeyAtom = atom(false)
+const asrApiKeyMaskedAtom = atom('')
+const asrApiKeysMaskedAtom = atom<Record<string, string>>({})
 const readerModeAtom = atom<ReaderMode>('off')
 const READER_MODEL_AUTO = '__auto__'
 const readerModelAtom = atom('')
@@ -261,6 +265,8 @@ const readerApiBaseAtom = atom('')
 const readerReuseAsrAtom = atom(true)
 const readerApiKeyInputAtom = atom('')
 const hasReaderApiKeyAtom = atom(false)
+const readerApiKeyMaskedAtom = atom('')
+const readerApiKeysMaskedAtom = atom<Record<string, string>>({})
 const distillingAtom = atom(false)
 const distillTipAtom = atom<{ ok: boolean; text: string } | null>(null)
 const settingsSavedTip = atom('')
@@ -340,11 +346,12 @@ async function refreshAll(): Promise<void> {
     set(platformFilter, 'all')
   }
   if (st?.asrInstallState) {
+    const m = getMessages(resolveUiLang((st.settings?.uiLanguage as UiLanguagePref) || 'auto'))
     set(asrInstallingAtom, st.asrInstallState.status === 'running')
     if (st.asrInstallState.status === 'done') {
-      set(asrInstallTipAtom, { ok: true, text: st.asrInstallState.message })
+      set(asrInstallTipAtom, { ok: true, text: m.tipAsrInstallDone })
     } else if (st.asrInstallState.status === 'error') {
-      set(asrInstallTipAtom, { ok: false, text: st.asrInstallState.message })
+      set(asrInstallTipAtom, { ok: false, text: st.asrInstallState.message || m.tipAsrInstallFail })
     }
   }
   if (st?.settings) {
@@ -359,11 +366,15 @@ async function refreshAll(): Promise<void> {
     set(asrApiBaseAtom, st.settings.asrApiBase || 'https://api.siliconflow.cn/v1')
     set(asrModelAtom, st.settings.asrModel || 'FunAudioLLM/SenseVoiceSmall')
     set(hasAsrApiKeyAtom, Boolean(st.settings.hasAsrApiKey))
+    set(asrApiKeyMaskedAtom, st.settings.asrApiKeyMasked || '')
+    set(asrApiKeysMaskedAtom, st.settings.asrApiKeysMasked || {})
     set(readerModeAtom, (st.settings.readerMode as ReaderMode) || 'off')
     set(readerModelAtom, st.settings.readerModel || '')
     set(readerApiBaseAtom, st.settings.readerApiBase || '')
     set(readerReuseAsrAtom, st.settings.readerReuseAsrKey !== false)
     set(hasReaderApiKeyAtom, Boolean(st.settings.hasReaderApiKey))
+    set(readerApiKeyMaskedAtom, st.settings.readerApiKeyMasked || '')
+    set(readerApiKeysMaskedAtom, st.settings.readerApiKeysMasked || {})
   }
 }
 
@@ -425,11 +436,15 @@ async function saveReadSettings(patchOverride?: {
     set(asrApiBaseAtom, res.settings.asrApiBase)
     set(asrModelAtom, res.settings.asrModel)
     set(hasAsrApiKeyAtom, Boolean(res.settings.hasAsrApiKey))
+    set(asrApiKeyMaskedAtom, res.settings.asrApiKeyMasked || '')
+    set(asrApiKeysMaskedAtom, res.settings.asrApiKeysMasked || {})
     set(readerModeAtom, (res.settings.readerMode as ReaderMode) || 'off')
     set(readerModelAtom, res.settings.readerModel || '')
     set(readerApiBaseAtom, res.settings.readerApiBase || '')
     set(readerReuseAsrAtom, res.settings.readerReuseAsrKey !== false)
     set(hasReaderApiKeyAtom, Boolean(res.settings.hasReaderApiKey))
+    set(readerApiKeyMaskedAtom, res.settings.readerApiKeyMasked || '')
+    set(readerApiKeysMaskedAtom, res.settings.readerApiKeysMasked || {})
     if (apiKey) set(asrApiKeyInputAtom, '')
     if (readerApiKey) set(readerApiKeyInputAtom, '')
     const m = getMessages(resolveUiLang((res.settings.uiLanguage as UiLanguagePref) || 'auto'))
@@ -459,15 +474,17 @@ async function fetchReaderModels(modeOverride?: ReaderMode): Promise<void> {
     if (apiBase) payload.readerApiBase = apiBase
     const apiKey = read(readerApiKeyInputAtom).trim()
     if (apiKey) payload.readerApiKey = apiKey
+    const m = getMessages(read(resolvedLangAtom))
     const res = await plugin.request('reader.listModels', payload)
     if (res.ok) {
       set(readerModelsAtom, res.models || [])
-      set(readerModelsTipAtom, res.message || '')
+      set(readerModelsTipAtom, m.tipModelsFetched((res.models || []).length))
     } else {
-      set(readerModelsTipAtom, res.message || '获取失败')
+      set(readerModelsTipAtom, res.message || m.tipModelsFetchFail)
     }
   } catch (e: any) {
-    set(readerModelsTipAtom, e?.message || '获取失败')
+    const m = getMessages(read(resolvedLangAtom))
+    set(readerModelsTipAtom, e?.message || m.tipModelsFetchFail)
   } finally {
     set(readerModelsBusyAtom, false)
   }
@@ -476,6 +493,7 @@ async function fetchReaderModels(modeOverride?: ReaderMode): Promise<void> {
 async function fetchAsrModels(): Promise<void> {
   set(asrModelsBusyAtom, true)
   set(asrModelsTipAtom, '')
+  const m = getMessages(read(resolvedLangAtom))
   try {
     const payload: { asrProvider?: string; asrApiBase?: string; asrApiKey?: string } = {
       asrProvider: read(asrProviderAtom)
@@ -487,12 +505,12 @@ async function fetchAsrModels(): Promise<void> {
     const res = await plugin.request('asr.listModels', payload)
     if (res.ok) {
       set(asrModelsAtom, res.models || [])
-      set(asrModelsTipAtom, res.message || '')
+      set(asrModelsTipAtom, m.tipModelsFetched((res.models || []).length))
     } else {
-      set(asrModelsTipAtom, res.message || '获取失败')
+      set(asrModelsTipAtom, res.message || m.tipModelsFetchFail)
     }
   } catch (e: any) {
-    set(asrModelsTipAtom, e?.message || '获取失败')
+    set(asrModelsTipAtom, e?.message || m.tipModelsFetchFail)
   } finally {
     set(asrModelsBusyAtom, false)
   }
@@ -503,15 +521,21 @@ async function runDistillCurrent(): Promise<void> {
   if (!cur || read(distillingAtom)) return
   set(distillingAtom, true)
   set(distillTipAtom, null)
+  const m = getMessages(read(resolvedLangAtom))
   try {
     const res = await plugin.request('library.distill', { ref: cur.id }, { timeoutMs: 110_000 })
-    set(distillTipAtom, { ok: res.ok, text: res.message })
+    set(distillTipAtom, {
+      ok: res.ok,
+      text: res.ok
+        ? m.tipDistillDone(res.model || '', res.chars || 0)
+        : (res.message || m.tipDistillFail)
+    })
     if (res.ok) {
       await openPreview(cur.id, 'digest')
       await refreshAll()
     }
   } catch (e: any) {
-    set(distillTipAtom, { ok: false, text: e?.message || '提纯失败' })
+    set(distillTipAtom, { ok: false, text: e?.message || m.tipDistillFail })
   } finally {
     set(distillingAtom, false)
   }
@@ -600,20 +624,23 @@ async function openFetchedResult(): Promise<void> {
 }
 
 async function removeItem(item: LibraryItemSummary): Promise<void> {
+  const m = getMessages(read(resolvedLangAtom))
   const res = await plugin.request('library.remove', { ref: item.id })
   set(pendingRemove, null)
-  set(removeTip, res.ok ? `已删除「${item.title}」` : res.message || '删除失败')
+  set(removeTip, res.ok ? m.tipRemoved(item.title) : res.message || m.tipRemoveFail)
   if (res.ok) await refreshAll()
 }
 
 async function runDedupe(): Promise<void> {
-  set(dedupeTip, '正在扫描重复存档…')
+  const m = getMessages(read(resolvedLangAtom))
+  set(dedupeTip, m.dedupeScanning)
   const res = await plugin.request('library.dedupe')
-  set(dedupeTip, res.message)
+  set(dedupeTip, m.tipDedupeResult(res.removedCount ?? 0, res.keptCount ?? 0))
   await refreshAll()
 }
 
 async function startQrLogin(): Promise<void> {
+  const m = getMessages(read(resolvedLangAtom))
   set(busyAuth, true)
   try {
     const res = await plugin.request('bili.qrStart', undefined, { timeoutMs: 25_000 })
@@ -623,7 +650,7 @@ async function startQrLogin(): Promise<void> {
         qrImageSrc: '',
         qrAscii: '',
         qrPageUrl: '',
-        statusText: res.message || '生成二维码失败',
+        statusText: res.message || m.qrStartFail,
         tone: 'danger'
       })
       return
@@ -633,7 +660,7 @@ async function startQrLogin(): Promise<void> {
       qrImageSrc: res.qrImageSrc || '',
       qrAscii: res.qrAscii || '',
       qrPageUrl: res.qrPageUrl || '',
-      statusText: '请用手机 B 站扫下方二维码（或点下方链接在浏览器打开高清码），确认后点「检查扫码状态」',
+      statusText: m.qrScanHint,
       tone: 'accent'
     })
   } catch (e: any) {
@@ -642,7 +669,7 @@ async function startQrLogin(): Promise<void> {
       qrImageSrc: '',
       qrAscii: '',
       qrPageUrl: '',
-      statusText: e?.message || '获取二维码失败，请重试',
+      statusText: e?.message || m.qrStartFail,
       tone: 'danger'
     })
   } finally {
@@ -653,6 +680,7 @@ async function startQrLogin(): Promise<void> {
 async function pollQrLogin(): Promise<void> {
   const current = read(qrState)
   if (!current?.qrcodeKey) return
+  const m = getMessages(read(resolvedLangAtom))
   set(busyAuth, true)
   try {
     const res = await plugin.request('bili.qrPoll', { qrcodeKey: current.qrcodeKey }, { timeoutMs: 20_000 })
@@ -672,7 +700,7 @@ async function pollQrLogin(): Promise<void> {
       set(qrState, { ...current, statusText: res.message, tone: 'warning' })
     }
   } catch (e: any) {
-    set(qrState, { ...current, statusText: e?.message || '检查扫码状态失败，请重试', tone: 'danger' })
+    set(qrState, { ...current, statusText: e?.message || m.qrPollFail, tone: 'danger' })
   } finally {
     set(busyAuth, false)
   }
@@ -692,11 +720,27 @@ async function logoutBili(): Promise<void> {
 async function registerMcpBot(botName: string): Promise<void> {
   const target = String(botName || '').trim()
   if (!target) return
+  const m = getMessages(read(resolvedLangAtom))
   set(mcpBusyBotAtom, target)
   set(mcpTipAtom, null)
   try {
     const res = await plugin.request('mcp.registerBot', { botName: target })
-    set(mcpTipAtom, { ok: res.ok, text: res.message })
+    set(mcpTipAtom, { ok: res.ok, text: res.ok ? m.tipMcpConnected(target) : res.message })
+    if (res.ok) await refreshAll()
+  } finally {
+    set(mcpBusyBotAtom, null)
+  }
+}
+
+async function unregisterMcpBot(botName: string, toolName?: string): Promise<void> {
+  const target = String(botName || '').trim()
+  if (!target) return
+  const m = getMessages(read(resolvedLangAtom))
+  set(mcpBusyBotAtom, `rm:${target}`)
+  set(mcpTipAtom, null)
+  try {
+    const res = await plugin.request('mcp.unregisterBot', { botName: target, toolName })
+    set(mcpTipAtom, { ok: res.ok, text: res.ok ? m.tipMcpDisconnected(target) : res.message })
     if (res.ok) await refreshAll()
   } finally {
     set(mcpBusyBotAtom, null)
@@ -707,11 +751,12 @@ async function registerAllMcpBots(): Promise<void> {
   const bots = read(statusAtom)?.mcp?.bots || []
   const pending = bots.filter((b) => !b.connected).map((b) => b.name)
   if (!pending.length) return
+  const m = getMessages(read(resolvedLangAtom))
   set(mcpBusyBotAtom, '__ALL__')
   set(mcpTipAtom, null)
   try {
     const res = await plugin.request('mcp.registerAllBots', { botNames: pending })
-    set(mcpTipAtom, { ok: res.ok, text: res.message })
+    set(mcpTipAtom, { ok: res.ok, text: res.ok ? m.tipMcpConnectedAll(pending.length) : res.message })
     if (res.ok) await refreshAll()
   } finally {
     set(mcpBusyBotAtom, null)
@@ -719,18 +764,22 @@ async function registerAllMcpBots(): Promise<void> {
 }
 
 async function installOfflineAsr(): Promise<void> {
+  const m = getMessages(read(resolvedLangAtom))
   set(asrInstallingAtom, true)
   set(asrInstallTipAtom, null)
   try {
     const res = await plugin.request('asr.installLocal')
-    set(asrInstallTipAtom, { ok: res.ok, text: res.message })
+    set(asrInstallTipAtom, {
+      ok: res.ok,
+      text: res.status === 'running' ? m.tipAsrInstallStart : (res.ok ? m.tipAsrInstallDone : res.message || m.tipAsrInstallFail)
+    })
     if (res.status !== 'running') {
       set(asrInstallingAtom, false)
       if (res.ok) await refreshAll()
     }
   } catch (e: any) {
     set(asrInstallingAtom, false)
-    set(asrInstallTipAtom, { ok: false, text: e?.message || '启动离线模型安装失败' })
+    set(asrInstallTipAtom, { ok: false, text: e?.message || m.tipAsrInstallFail })
   }
 }
 
@@ -819,7 +868,7 @@ function renderFilterChip(id: PlatformFilter, label: string, active: PlatformFil
   return (
     <Button
       key={id}
-      size="sm"
+      size="xs"
       variant={active === id ? 'solid' : 'ghost'}
       tone={active === id ? 'accent' : 'neutral'}
       onPress={() => setPlatform(id)}
@@ -839,8 +888,9 @@ export default function Panel() {
   const items = read(itemsAtom)
   const platformStats = read(platformStatsAtom)
   const filter = read(platformFilter)
-  const visiblePlatforms = platformStats.slice(0, MAX_VISIBLE_PLATFORM_CHIPS)
-  const overflowPlatforms = platformStats.slice(MAX_VISIBLE_PLATFORM_CHIPS)
+  const chipLimit = platformStats.length > MAX_CHIPS_WITHOUT_OVERFLOW ? MAX_CHIPS_WITH_OVERFLOW : MAX_CHIPS_WITHOUT_OVERFLOW
+  const visiblePlatforms = platformStats.slice(0, chipLimit)
+  const overflowPlatforms = platformStats.slice(chipLimit)
   const isOverflowSelected = overflowPlatforms.some((p) => p.id === filter)
   const preview = read(previewAtom)
   const qr = read(qrState)
@@ -951,27 +1001,22 @@ export default function Panel() {
                       placeholder={m.urlPlaceholder}
                       value={read(urlInput)}
                       onChange={(v) => set(urlInput, v)}
-                      onSubmit={() => void runUnderstand(false)}
+                      onSubmit={() => void runUnderstand(read(forceAsrAtom))}
                       disabled={isFetching}
                     />
                     <Row gap="sm" align="center" wrap>
-                      <Button icon="download" disabled={!canFetch} onPress={() => void runUnderstand(false)}>
+                      <Button icon="download" disabled={!canFetch} onPress={() => void runUnderstand(read(forceAsrAtom))}>
                         {isFetching ? m.btnFetching : m.btnFetch}
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        icon="refresh"
-                        disabled={!canFetch}
-                        tooltip={m.btnForceAsrTip}
-                        onPress={() => void runUnderstand(true)}
-                      >
-                        {m.btnForceAsr}
                       </Button>
                     </Row>
                     {isFetching ? <Spinner label={m.spinnerFetching} /> : null}
                     <Separator />
                     <Stack gap="xs">
+                      <Switch
+                        label={m.optForceAsr}
+                        checked={read(forceAsrAtom)}
+                        onChange={(checked) => set(forceAsrAtom, checked)}
+                      />
                       <Switch
                         label={m.optComments}
                         checked={read(fetchCommentsAtom)}
@@ -1047,157 +1092,179 @@ export default function Panel() {
                 ) : null}
 
                 <Box padding="md" radius="lg" border background="card">
-                  <Stack gap="sm">
+                  <Stack gap="md">
                     <Stack gap="none">
                       <Heading level={3}>{m.readStrategyTitle}</Heading>
                       <Text size="xs" muted>
                         {m.readStrategyDesc}
                       </Text>
                     </Stack>
-                    <Select
-                      label={m.readModeLabel}
-                      value={read(readModeAtom)}
-                      options={[
-                        { value: 'auto', label: lang === 'en' ? 'Auto (delegate long or flagged)' : '自动分流（超阈值或高风险先提纯）' },
-                        { value: 'direct', label: lang === 'en' ? 'Always read directly' : '始终由主 Bot 直读' },
-                        { value: 'worker', label: lang === 'en' ? 'Max Isolation (always digest first)' : '最高安全隔离（全部先提纯）' }
-                      ]}
-                      onChange={(v) => {
-                        const mode = v as 'auto' | 'direct' | 'worker'
-                        set(readModeAtom, mode)
-                        void saveReadSettings({ readMode: mode })
-                      }}
-                    />
-                    <Input
-                      label={m.thresholdLabel}
-                      placeholder="5000"
-                      value={read(thresholdInputAtom)}
-                      onChange={(v) => set(thresholdInputAtom, v)}
-                      onSubmit={() => void saveReadSettings()}
-                    />
-                    <Separator />
-                    <Select
-                      label={m.readerModeLabel}
-                      value={read(readerModeAtom)}
-                      options={[
-                        { value: 'off', label: lang === 'en' ? 'Off' : '关闭' },
-                        {
-                          value: 'cli_codex',
-                          label: lang === 'en'
-                            ? `Codex CLI${st?.readerClis?.codex?.ready ? ' ✓' : ' (not found)'}`
-                            : `本机 Codex 套餐${st?.readerClis?.codex?.ready ? ' ✓' : '（未检测到）'}`
-                        },
-                        {
-                          value: 'cli_agy',
-                          label: lang === 'en'
-                            ? `Antigravity CLI${st?.readerClis?.agy?.ready ? ' ✓' : ' (not found)'}`
-                            : `本机 Antigravity 套餐${st?.readerClis?.agy?.ready ? ' ✓' : '（未检测到）'}`
-                        },
-                        {
-                          value: 'cli_claude',
-                          label: lang === 'en'
-                            ? `Claude Code CLI${st?.readerClis?.claude?.ready ? ' ✓' : ' (not found)'}`
-                            : `本机 Claude 套餐${st?.readerClis?.claude?.ready ? ' ✓' : '（未检测到）'}`
-                        },
-                        {
-                          value: 'http',
-                          label: lang === 'en' ? 'HTTP API' : 'HTTP API'
-                        }
-                      ]}
-                      onChange={(v) => {
-                        const rMode = v as ReaderMode
-                        set(readerModeAtom, rMode)
-                        set(readerModelAtom, '')
-                        set(readerModelsAtom, [])
-                        set(readerModelsTipAtom, '')
-                        void saveReadSettings({ readerMode: rMode, readerModel: '' })
-                      }}
-                    />
-                    {read(readerModeAtom) !== 'off' ? (
-                      <Stack gap="xs">
-                        {read(readerModeAtom) === 'http' ? (
-                          <>
-                            <Select
-                              label={m.readerHttpPresetLabel}
-                              value={detectReaderPreset(read(readerApiBaseAtom))}
-                              options={READER_HTTP_PRESETS.map((p) => ({
-                                value: p.id,
-                                label: lang === 'en' ? p.labelEn : p.labelZh
-                              }))}
-                              onChange={(id) => {
-                                const preset = READER_HTTP_PRESETS.find((p) => p.id === id)
-                                if (preset && preset.apiBase) {
-                                  set(readerApiBaseAtom, preset.apiBase)
-                                  set(readerModelAtom, preset.model)
-                                  set(readerModelsAtom, preset.model ? [preset.model] : [])
-                                }
-                              }}
-                            />
-                            <Input
-                              label={m.readerApiBaseLabel}
-                              placeholder="https://api.siliconflow.cn/v1"
-                              value={read(readerApiBaseAtom)}
-                              onChange={(v) => set(readerApiBaseAtom, v)}
-                            />
-                            <Switch
-                              label={m.readerReuseAsrLabel}
-                              checked={read(readerReuseAsrAtom)}
-                              onChange={(checked) => {
-                                set(readerReuseAsrAtom, checked)
-                                void saveReadSettings({ readerReuseAsrKey: checked })
-                              }}
-                            />
-                            <Input
-                              label={read(hasReaderApiKeyAtom) ? m.readerApiKeySaved : m.readerApiKeyLabel}
-                              placeholder={read(hasReaderApiKeyAtom) ? m.asrKeyPlaceholderSaved : 'sk-...'}
-                              value={read(readerApiKeyInputAtom)}
-                              onChange={(v) => set(readerApiKeyInputAtom, v)}
-                              onSubmit={() => void saveReadSettings()}
-                            />
-                          </>
-                        ) : null}
-                        <Row justify="between" align="center" wrap>
-                          <Button
-                            size="xs"
-                            variant="outline"
-                            icon="refresh"
-                            disabled={read(readerModelsBusyAtom)}
-                            onPress={() => fetchReaderModels()}
-                          >
-                            {read(readerModelsBusyAtom) ? m.btnFetchingModels : m.btnFetchModels}
-                          </Button>
-                          {read(readerModelsTipAtom) ? (
-                            <Text size="xs" muted>{read(readerModelsTipAtom)}</Text>
+                    <Stack gap="sm">
+                      <Select
+                        label={m.readModeLabel}
+                        value={read(readModeAtom)}
+                        options={[
+                          { value: 'auto', label: lang === 'en' ? 'Auto (delegate long or flagged)' : '自动分流（超阈值或高风险先提纯）' },
+                          { value: 'direct', label: lang === 'en' ? 'Always read directly' : '始终由主 Bot 直读' },
+                          { value: 'worker', label: lang === 'en' ? 'Max Isolation (always digest first)' : '最高安全隔离（全部先提纯）' }
+                        ]}
+                        onChange={(v) => {
+                          const mode = v as 'auto' | 'direct' | 'worker'
+                          set(readModeAtom, mode)
+                          void saveReadSettings({ readMode: mode })
+                        }}
+                      />
+                      <Input
+                        label={m.thresholdLabel}
+                        placeholder="5000"
+                        value={read(thresholdInputAtom)}
+                        onChange={(v) => set(thresholdInputAtom, v)}
+                        onSubmit={() => void saveReadSettings()}
+                      />
+                    </Stack>
+                    <Box paddingY="xs">
+                      <Separator />
+                    </Box>
+                    <Stack gap="sm">
+                      <Select
+                        label={m.readerModeLabel}
+                        value={read(readerModeAtom)}
+                        options={[
+                          { value: 'off', label: lang === 'en' ? 'Off' : '关闭' },
+                          {
+                            value: 'cli_codex',
+                            label: lang === 'en'
+                              ? `Codex CLI${st?.readerClis?.codex?.ready ? ' ✓' : ' (not found)'}`
+                              : `本机 Codex 套餐${st?.readerClis?.codex?.ready ? ' ✓' : '（未检测到）'}`
+                          },
+                          {
+                            value: 'cli_agy',
+                            label: lang === 'en'
+                              ? `Antigravity CLI${st?.readerClis?.agy?.ready ? ' ✓' : ' (not found)'}`
+                              : `本机 Antigravity 套餐${st?.readerClis?.agy?.ready ? ' ✓' : '（未检测到）'}`
+                          },
+                          {
+                            value: 'cli_claude',
+                            label: lang === 'en'
+                              ? `Claude Code CLI${st?.readerClis?.claude?.ready ? ' ✓' : ' (not found)'}`
+                              : `本机 Claude 套餐${st?.readerClis?.claude?.ready ? ' ✓' : '（未检测到）'}`
+                          },
+                          {
+                            value: 'http',
+                            label: lang === 'en' ? 'HTTP API' : 'HTTP API'
+                          }
+                        ]}
+                        onChange={(v) => {
+                          const rMode = v as ReaderMode
+                          set(readerModeAtom, rMode)
+                          set(readerModelAtom, '')
+                          set(readerModelsAtom, [])
+                          set(readerModelsTipAtom, '')
+                          void saveReadSettings({ readerMode: rMode, readerModel: '' })
+                        }}
+                      />
+                      {read(readerModeAtom) !== 'off' ? (
+                        <Stack gap="sm">
+                          {read(readerModeAtom) === 'http' ? (
+                            <>
+                              <Select
+                                label={m.readerHttpPresetLabel}
+                                value={detectReaderPreset(read(readerApiBaseAtom))}
+                                options={READER_HTTP_PRESETS.map((p) => ({
+                                  value: p.id,
+                                  label: lang === 'en' ? p.labelEn : p.labelZh
+                                }))}
+                                onChange={(id) => {
+                                  const preset = READER_HTTP_PRESETS.find((p) => p.id === id)
+                                  if (preset) {
+                                    set(readerApiBaseAtom, preset.apiBase)
+                                    set(readerModelAtom, preset.model)
+                                    set(readerModelsAtom, preset.model ? [preset.model] : [])
+                                  }
+                                }}
+                              />
+                              {detectReaderPreset(read(readerApiBaseAtom)) === 'custom' ? (
+                                <Input
+                                  label={m.readerApiBaseLabel}
+                                  placeholder="https://api.siliconflow.cn/v1"
+                                  value={read(readerApiBaseAtom)}
+                                  onChange={(v) => set(readerApiBaseAtom, v)}
+                                />
+                              ) : null}
+                              <Switch
+                                label={m.readerReuseAsrLabel}
+                                checked={read(readerReuseAsrAtom)}
+                                onChange={(checked) => {
+                                  set(readerReuseAsrAtom, checked)
+                                  void saveReadSettings({ readerReuseAsrKey: checked })
+                                }}
+                              />
+                              {(() => {
+                                const rSlot = detectReaderPreset(read(readerApiBaseAtom))
+                                const rMasked = read(readerApiKeysMaskedAtom)[rSlot] || (rSlot === detectReaderPreset(st?.settings?.readerApiBase || '') ? read(readerApiKeyMaskedAtom) : '')
+                                const rHasKey = Boolean(rMasked) || (rSlot === detectReaderPreset(st?.settings?.readerApiBase || '') && read(hasReaderApiKeyAtom))
+                                return (
+                                  <Input
+                                    type="password"
+                                    label={rMasked ? m.readerApiKeySavedMasked(rMasked) : rHasKey ? m.readerApiKeySaved : m.readerApiKeyLabel}
+                                    placeholder={rMasked ? m.asrKeyPlaceholderMasked(rMasked) : rHasKey ? m.asrKeyPlaceholderSaved : 'sk-...'}
+                                    value={read(readerApiKeyInputAtom)}
+                                    onChange={(v) => set(readerApiKeyInputAtom, v)}
+                                    onSubmit={() => void saveReadSettings()}
+                                  />
+                                )
+                              })()}
+                            </>
                           ) : null}
-                        </Row>
-                        <Select
-                          label={m.readerModelLabel}
-                          value={read(readerModelAtom) || READER_MODEL_AUTO}
-                          options={[
-                            { value: READER_MODEL_AUTO, label: m.readerModelAuto },
-                            ...Array.from(new Set([read(readerModelAtom), ...read(readerModelsAtom)].filter(Boolean))).map((id) => ({
-                              value: id,
-                              label: id
-                            }))
-                          ]}
-                          onChange={(v) => {
-                            const next = v === READER_MODEL_AUTO ? '' : v
-                            set(readerModelAtom, next)
-                            void saveReadSettings({ readerModel: next })
-                          }}
-                        />
-                        {read(readerModeAtom) === 'http' ? (
-                          <Row justify="between" align="center">
-                            <Button size="sm" variant="outline" icon="check" onPress={() => void saveReadSettings()}>
-                              {m.btnSaveSettings}
-                            </Button>
-                            {read(settingsSavedTip) ? (
-                              <Text muted size="xs">{read(settingsSavedTip)}</Text>
-                            ) : null}
-                          </Row>
-                        ) : null}
-                      </Stack>
-                    ) : null}
+                          <Stack gap="xs">
+                            <Row justify="between" align="center" gap="xs">
+                              <Text size="sm" weight="medium">{m.readerModelLabel}</Text>
+                              <Row gap="xs" align="center">
+                                {read(readerModelsTipAtom) ? (
+                                  <Text size="xs" muted>{read(readerModelsTipAtom)}</Text>
+                                ) : null}
+                                <Button
+                                  size="xs"
+                                  variant="ghost"
+                                  icon="refresh"
+                                  disabled={read(readerModelsBusyAtom)}
+                                  onPress={() => fetchReaderModels()}
+                                >
+                                  {read(readerModelsBusyAtom) ? m.btnFetchingModels : m.btnFetchModels}
+                                </Button>
+                              </Row>
+                            </Row>
+                            <Select
+                              label={m.readerModelLabel}
+                              labelHidden
+                              value={read(readerModelAtom) || READER_MODEL_AUTO}
+                              options={[
+                                { value: READER_MODEL_AUTO, label: m.readerModelAuto },
+                                ...Array.from(new Set([read(readerModelAtom), ...read(readerModelsAtom)].filter(Boolean))).map((id) => ({
+                                  value: id,
+                                  label: id
+                                }))
+                              ]}
+                              onChange={(v) => {
+                                const next = v === READER_MODEL_AUTO ? '' : v
+                                set(readerModelAtom, next)
+                                void saveReadSettings({ readerModel: next })
+                              }}
+                            />
+                          </Stack>
+                          {read(readerModeAtom) === 'http' ? (
+                            <Row justify="between" align="center">
+                              <Button size="sm" variant="outline" icon="check" onPress={() => void saveReadSettings()}>
+                                {m.btnSaveSettings}
+                              </Button>
+                              {read(settingsSavedTip) ? (
+                                <Text muted size="xs">{read(settingsSavedTip)}</Text>
+                              ) : null}
+                            </Row>
+                          ) : null}
+                        </Stack>
+                      ) : null}
+                    </Stack>
                     <Callout tone="neutral" icon="info" title={m.safetyNoticeTitle}>
                       <Text size="xs">{m.safetyNoticeDesc}</Text>
                     </Callout>
@@ -1226,26 +1293,22 @@ export default function Panel() {
                     </Row>
                     {st?.mcp?.bots && st.mcp.bots.length > 0 ? (
                       <Stack gap="xs">
-                        {st.mcp.bots.map((b) => (
-                          <Row key={b.id} justify="between" align="center">
-                            <Text size="sm">
-                              {b.agent ? `${b.name} (${b.agent})` : b.name}
-                            </Text>
-                            {b.connected ? (
-                              <Badge tone="success">{m.mcpBtnConnected}</Badge>
-                            ) : (
-                              <Button
-                                size="xs"
-                                variant="outline"
-                                icon="link"
-                                disabled={read(mcpBusyBotAtom) !== null}
-                                onPress={() => void registerMcpBot(b.name)}
-                              >
-                                {read(mcpBusyBotAtom) === b.name ? m.mcpBtnRegistering : m.mcpBtnRegister}
-                              </Button>
-                            )}
-                          </Row>
-                        ))}
+                        {st.mcp.bots.map((b) => {
+                          const botLabel = b.agent ? `${b.name} (${b.agent})` : b.name
+                          const lockedInherited = Boolean(b.connected) && b.removable === false
+                          return (
+                            <Switch
+                              key={b.id}
+                              label={botLabel}
+                              checked={Boolean(b.connected)}
+                              disabled={read(mcpBusyBotAtom) !== null || lockedInherited}
+                              onChange={(checked) => {
+                                if (checked) void registerMcpBot(b.name)
+                                else void unregisterMcpBot(b.name, b.toolName)
+                              }}
+                            />
+                          )
+                        })}
                         {read(mcpTipAtom) ? (
                           <Callout tone={read(mcpTipAtom)?.ok ? 'success' : 'danger'}>
                             <Text size="xs">{read(mcpTipAtom)?.text}</Text>
@@ -1392,38 +1455,18 @@ export default function Panel() {
                 </Stack>
               ) : (
                 <Stack gap="md">
-                  <Input
-                    label={m.searchLabel}
-                    labelHidden
-                    type="search"
-                    placeholder={m.searchPlaceholder}
-                    value={read(searchQuery)}
-                    onChange={onSearchInput}
-                  />
-
-                  <Row justify="between" align="center" gap="xs" wrap>
-                    <Row gap="xs" align="center" wrap>
-                      {renderFilterChip('all', m.filterAll, filter)}
-                      {visiblePlatforms.map((p) =>
-                        renderFilterChip(p.id, platformShortLabel(p.id, lang), filter)
-                      )}
-                    </Row>
-                    <Row gap="xs" align="center">
-                      {overflowPlatforms.length > 0 ? (
-                        <Select
-                          label={m.filterMoreLabel}
-                          labelHidden
-                          value={isOverflowSelected ? filter : MORE_PLATFORM_NONE}
-                          options={[
-                            { value: MORE_PLATFORM_NONE, label: m.filterMorePlaceholder(overflowPlatforms.length) },
-                            ...overflowPlatforms.map((p) => ({
-                              value: p.id,
-                              label: `${platformShortLabel(p.id, lang)} (${p.count})`
-                            }))
-                          ]}
-                          onChange={(v) => setPlatform(v === MORE_PLATFORM_NONE ? 'all' : v)}
-                        />
-                      ) : null}
+                  <Box direction="row" align="center" gap="xs">
+                    <Box grow minWidth={0}>
+                      <Input
+                        label={m.searchLabel}
+                        labelHidden
+                        type="search"
+                        placeholder={m.searchPlaceholder}
+                        value={read(searchQuery)}
+                        onChange={onSearchInput}
+                      />
+                    </Box>
+                    <Box shrink={false}>
                       <IconButton
                         icon="layers"
                         label={m.dedupeLabel}
@@ -1432,7 +1475,29 @@ export default function Panel() {
                         size="sm"
                         onPress={() => void runDedupe()}
                       />
-                    </Row>
+                    </Box>
+                  </Box>
+
+                  <Row gap="xs" align="center" wrap>
+                    {renderFilterChip('all', m.filterAll, filter)}
+                    {visiblePlatforms.map((p) =>
+                      renderFilterChip(p.id, platformShortLabel(p.id, lang), filter)
+                    )}
+                    {overflowPlatforms.length > 0 ? (
+                      <Select
+                        label={m.filterMoreLabel}
+                        labelHidden
+                        value={isOverflowSelected ? filter : MORE_PLATFORM_NONE}
+                        options={[
+                          { value: MORE_PLATFORM_NONE, label: m.filterMorePlaceholder(overflowPlatforms.length) },
+                          ...overflowPlatforms.map((p) => ({
+                            value: p.id,
+                            label: `${platformShortLabel(p.id, lang)} (${p.count})`
+                          }))
+                        ]}
+                        onChange={(v) => setPlatform(v === MORE_PLATFORM_NONE ? 'all' : v)}
+                      />
+                    ) : null}
                   </Row>
 
                   {read(dedupeTip) ? (
@@ -1518,48 +1583,19 @@ export default function Panel() {
                         void saveReadSettings({ asrMode: mode })
                       }}
                     />
-                    <Select
-                      label={m.asrPresetLabel}
-                      value={detectAsrPreset(read(asrApiBaseAtom))}
-                      options={ASR_PRESETS.map((p) => ({
-                        value: p.id,
-                        label: lang === 'en' ? p.labelEn : p.labelZh
-                      }))}
-                      onChange={(id) => {
-                        const preset = ASR_PRESETS.find((p) => p.id === id)
-                        if (preset) {
-                          set(asrProviderAtom, preset.provider)
-                          set(asrModelsAtom, [...preset.models])
-                          set(asrModelsTipAtom, '')
-                          if (preset.apiBase) {
-                            set(asrApiBaseAtom, preset.apiBase)
-                            set(asrModelAtom, preset.model)
-                          }
-                        }
-                      }}
-                    />
-                    <Input
-                      label={m.asrBaseLabel}
-                      placeholder="https://api.siliconflow.cn/v1"
-                      value={read(asrApiBaseAtom)}
-                      onChange={(v) => set(asrApiBaseAtom, v)}
-                    />
-                    <Row justify="between" align="center" wrap>
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        icon="refresh"
-                        disabled={read(asrModelsBusyAtom)}
-                        onPress={() => fetchAsrModels()}
-                      >
-                        {read(asrModelsBusyAtom) ? m.btnFetchingModels : m.btnFetchModels}
-                      </Button>
-                      {read(asrModelsTipAtom) ? (
-                        <Text size="xs" muted>{read(asrModelsTipAtom)}</Text>
-                      ) : null}
-                    </Row>
-                    {(() => {
-                      const activeAsrPreset = ASR_PRESETS.find((p) => p.id === detectAsrPreset(read(asrApiBaseAtom)))
+                    {read(asrModeAtom) !== 'local' ? (() => {
+                      const activeAsrPresetId = detectAsrPreset(read(asrApiBaseAtom))
+                      const activeAsrPreset = ASR_PRESETS.find((p) => p.id === activeAsrPresetId)
+                      const providerDisplay = activeAsrPreset
+                        ? (lang === 'en' ? activeAsrPreset.labelEn : activeAsrPreset.labelZh)
+                        : (lang === 'en' ? 'Custom API' : '自定义接口')
+                      const savedSlotId = detectAsrPreset(st?.settings?.asrApiBase || '')
+                      const slotMaskedKey =
+                        read(asrApiKeysMaskedAtom)[activeAsrPresetId] ||
+                        (activeAsrPresetId === savedSlotId ? read(asrApiKeyMaskedAtom) : '')
+                      const slotHasKey =
+                        Boolean(slotMaskedKey) ||
+                        (activeAsrPresetId === savedSlotId && read(hasAsrApiKeyAtom))
                       const asrModelChoices = Array.from(
                         new Set([
                           read(asrModelAtom),
@@ -1569,41 +1605,101 @@ export default function Panel() {
                       )
                       const selectedAsrModel = read(asrModelAtom) || asrModelChoices[0] || 'FunAudioLLM/SenseVoiceSmall'
                       return (
-                        <Select
-                          label={m.asrModelLabel}
-                          value={selectedAsrModel}
-                          options={asrModelChoices.map((id) => ({ value: id, label: id }))}
-                          onChange={(v) => {
-                            set(asrModelAtom, v)
-                            void saveReadSettings({ asrModel: v })
-                          }}
-                        />
+                        <Collapsible
+                          title={m.asrCloudConfigTitle(providerDisplay, slotHasKey)}
+                          defaultOpen={!slotHasKey && read(asrModeAtom) === 'cloud'}
+                        >
+                          <Stack gap="sm">
+                            <Select
+                              label={m.asrPresetLabel}
+                              value={activeAsrPresetId}
+                              options={ASR_PRESETS.map((p) => ({
+                                value: p.id,
+                                label: lang === 'en' ? p.labelEn : p.labelZh
+                              }))}
+                              onChange={(id) => {
+                                const preset = ASR_PRESETS.find((p) => p.id === id)
+                                if (preset) {
+                                  set(asrProviderAtom, preset.provider)
+                                  set(asrModelsAtom, [...preset.models])
+                                  set(asrModelsTipAtom, '')
+                                  set(asrApiBaseAtom, preset.apiBase)
+                                  if (preset.model) set(asrModelAtom, preset.model)
+                                }
+                              }}
+                            />
+                            {activeAsrPresetId === 'custom' ? (
+                              <Input
+                                label={m.asrBaseLabel}
+                                placeholder="https://api.siliconflow.cn/v1"
+                                value={read(asrApiBaseAtom)}
+                                onChange={(v) => {
+                                  set(asrApiBaseAtom, v)
+                                  const lower = v.toLowerCase()
+                                  if (lower.includes('dashscope.aliyuncs.com')) set(asrProviderAtom, 'dashscope')
+                                  else if (lower.includes('api.deepgram.com')) set(asrProviderAtom, 'deepgram')
+                                  else if (lower.includes('openspeech.bytedance.com')) set(asrProviderAtom, 'volcengine')
+                                  else set(asrProviderAtom, 'openai')
+                                }}
+                              />
+                            ) : null}
+                            <Stack gap="xs">
+                              <Row justify="between" align="center" gap="xs">
+                                <Text size="sm" weight="medium">{m.asrModelLabel}</Text>
+                                <Row gap="xs" align="center">
+                                  {read(asrModelsTipAtom) ? (
+                                    <Text size="xs" muted>{read(asrModelsTipAtom)}</Text>
+                                  ) : null}
+                                  <Button
+                                    size="xs"
+                                    variant="ghost"
+                                    icon="refresh"
+                                    disabled={read(asrModelsBusyAtom)}
+                                    onPress={() => fetchAsrModels()}
+                                  >
+                                    {read(asrModelsBusyAtom) ? m.btnFetchingModels : m.btnFetchModels}
+                                  </Button>
+                                </Row>
+                              </Row>
+                              <Select
+                                label={m.asrModelLabel}
+                                labelHidden
+                                value={selectedAsrModel}
+                                options={asrModelChoices.map((id) => ({ value: id, label: id }))}
+                                onChange={(v) => {
+                                  set(asrModelAtom, v)
+                                  void saveReadSettings({ asrModel: v })
+                                }}
+                              />
+                            </Stack>
+                            <Input
+                              type="password"
+                              label={slotMaskedKey ? m.asrKeyConfiguredMasked(slotMaskedKey) : slotHasKey ? m.asrKeyConfigured : m.asrKeyOptional}
+                              placeholder={
+                                slotMaskedKey
+                                  ? m.asrKeyPlaceholderMasked(slotMaskedKey)
+                                  : slotHasKey
+                                    ? m.asrKeyPlaceholderSaved
+                                    : (activeAsrPreset ? (lang === 'en' ? activeAsrPreset.keyHintEn : activeAsrPreset.keyHintZh) : 'API Key')
+                              }
+                              value={read(asrApiKeyInputAtom)}
+                              onChange={(v) => set(asrApiKeyInputAtom, v)}
+                              onSubmit={() => void saveReadSettings()}
+                            />
+                            <Row justify="between" align="center">
+                              <Button size="sm" variant="outline" icon="check" onPress={() => void saveReadSettings()}>
+                                {m.btnSaveSettings}
+                              </Button>
+                              {read(settingsSavedTip) ? (
+                                <Text muted size="xs">
+                                  {read(settingsSavedTip)}
+                                </Text>
+                              ) : null}
+                            </Row>
+                          </Stack>
+                        </Collapsible>
                       )
-                    })()}
-                    <Input
-                      label={read(hasAsrApiKeyAtom) ? m.asrKeyConfigured : m.asrKeyOptional}
-                      placeholder={
-                        read(hasAsrApiKeyAtom)
-                          ? m.asrKeyPlaceholderSaved
-                          : (() => {
-                              const p = ASR_PRESETS.find((item) => item.id === detectAsrPreset(read(asrApiBaseAtom)))
-                              return p ? (lang === 'en' ? p.keyHintEn : p.keyHintZh) : 'API Key'
-                            })()
-                      }
-                      value={read(asrApiKeyInputAtom)}
-                      onChange={(v) => set(asrApiKeyInputAtom, v)}
-                      onSubmit={() => void saveReadSettings()}
-                    />
-                    <Row justify="between" align="center">
-                      <Button size="sm" variant="outline" icon="check" onPress={() => void saveReadSettings()}>
-                        {m.btnSaveSettings}
-                      </Button>
-                      {read(settingsSavedTip) ? (
-                        <Text muted size="xs">
-                          {read(settingsSavedTip)}
-                        </Text>
-                      ) : null}
-                    </Row>
+                    })() : null}
                   </Stack>
                 </Box>
 

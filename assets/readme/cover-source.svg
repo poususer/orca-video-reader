@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1600" height="1000" viewBox="0 0 1600 1000"
+     role="img" aria-labelledby="cover-title cover-desc">
+  <title id="cover-title">Video Reader Cover</title>
+  <desc id="cover-desc">Video Reader turns YouTube, X, TikTok, Bilibili, Douyin, and 1,000+ video sites into a searchable, prompt-injection-isolated local note library.</desc>
+
+  <defs>
+    <linearGradient id="c-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0A0E17"/>
+      <stop offset="100%" stop-color="#131C2E"/>
+    </linearGradient>
+    <linearGradient id="c-accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#2DD4BF"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1600" height="1000" fill="url(#c-bg)"/>
+
+  <!-- Top accent rule -->
+  <rect x="96" y="72" width="1408" height="3" fill="#1E293B"/>
+  <rect x="96" y="72" width="240" height="3" fill="url(#c-accent)"/>
+
+  <!-- Top row: Emblem + Title -->
+  <g transform="translate(96 128)">
+    <!-- Mini icon mark -->
+    <rect x="0" y="0" width="96" height="96" rx="22" fill="#111A2B" stroke="#253652" stroke-width="2.5"/>
+    <path d="M 28 24 L 20 24 L 20 72 L 28 72" fill="none" stroke="#2DD4BF" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 68 24 L 76 24 L 76 72 L 68 72" fill="none" stroke="#2DD4BF" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <polygon points="38,31 38,61 63,46" fill="url(#c-accent)"/>
+    <rect x="34" y="67" width="22" height="4.5" rx="2.2" fill="#E2E8F0"/>
+    <rect x="59" y="67" width="9" height="4.5" rx="2.2" fill="#F59E0B"/>
+
+    <text x="124" y="42" fill="#7DD3FC" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="22" font-weight="700" letter-spacing="2">ORCA PLUGIN · MCP SERVER</text>
+    <text x="124" y="96" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="68" font-weight="800" letter-spacing="-1.5">Video Reader</text>
+  </g>
+
+  <!-- Subtitle -->
+  <text x="96" y="294" fill="#CBD5E1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="34" font-weight="500">Turn YouTube, X, TikTok, Bilibili &amp; 1,000+ video sites into a</text>
+  <text x="96" y="344" fill="#CBD5E1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="34" font-weight="500">searchable, <tspan fill="#2DD4BF" font-weight="700">prompt-injection-isolated</tspan> local note library.</text>
+
+  <!-- Three-stage visual pipeline showcase -->
+  <g transform="translate(96 420)">
+    <!-- Card 1 -->
+    <rect x="0" y="0" width="430" height="420" rx="22" fill="#121A2A" stroke="#26344D" stroke-width="2"/>
+    <rect x="28" y="28" width="166" height="40" rx="10" fill="#1E293B"/>
+    <text x="111" y="55" text-anchor="middle" fill="#94A3B8" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" font-weight="700">01 · EXTRACT</text>
+    <text x="28" y="122" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="30" font-weight="700">1,000+ Video Sites</text>
+    <text x="28" y="170" fill="#CBD5E1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="24">• YouTube, X, TikTok, Vimeo</text>
+    <text x="28" y="212" fill="#CBD5E1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="24">• Bilibili QR &amp; WBI subtitles</text>
+    <text x="28" y="254" fill="#CBD5E1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="24">• Douyin mirror matching</text>
+    <line x1="28" y1="296" x2="402" y2="296" stroke="#1E293B" stroke-width="2"/>
+    <text x="28" y="340" fill="#7DD3FC" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="22" font-weight="700">Dual-Mode ASR</text>
+    <text x="28" y="376" fill="#94A3B8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="22">Free local CPU + 7 cloud APIs</text>
+
+    <!-- Arrow 1 -->
+    <path d="M 436 210 L 480 210" stroke="#F59E0B" stroke-width="4"/>
+    <polygon points="472,200 490,210 472,220" fill="#F59E0B"/>
+
+    <!-- Card 2 -->
+    <rect x="494" y="0" width="430" height="420" rx="22" fill="#1D160F" stroke="#D97706" stroke-width="2.5"/>
+    <rect x="522" y="28" width="214" height="40" rx="10" fill="#3B240C"/>
+    <text x="629" y="55" text-anchor="middle" fill="#FBBF24" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" font-weight="700">02 · QUARANTINE</text>
+    <text x="522" y="122" fill="#FEF3C7" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="30" font-weight="700">5-Layer Isolation</text>
+    <text x="522" y="170" fill="#FDE68A" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="24">• O(n) hidden-text sanitizer</text>
+    <text x="522" y="212" fill="#FDE68A" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="24">• Random-nonce XML fence</text>
+    <text x="522" y="254" fill="#FDE68A" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="24">• Comments excluded by default</text>
+    <line x1="522" y1="296" x2="896" y2="296" stroke="#452B10" stroke-width="2"/>
+    <text x="522" y="340" fill="#FBBF24" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="22" font-weight="700">Tool-Less Reader</text>
+    <text x="522" y="376" fill="#FDE68A" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="22">Sub CLI / HTTP · 0 tools · JSON</text>
+
+    <!-- Arrow 2 -->
+    <path d="M 930 210 L 974 210" stroke="#2DD4BF" stroke-width="4"/>
+    <polygon points="966,200 984,210 966,220" fill="#2DD4BF"/>
+
+    <!-- Card 3 -->
+    <rect x="988" y="0" width="420" height="420" rx="22" fill="#0F1F26" stroke="#2DD4BF" stroke-width="2.5"/>
+    <rect x="1016" y="28" width="176" height="40" rx="10" fill="#133840"/>
+    <text x="1104" y="55" text-anchor="middle" fill="#2DD4BF" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" font-weight="700">03 · REUSE</text>
+    <text x="1016" y="122" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="30" font-weight="700">Local Note Library</text>
+    <text x="1016" y="170" fill="#CCFBF1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="24">• One-click Orca Bot setup</text>
+    <text x="1016" y="212" fill="#CCFBF1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="24">• Claude Code / Codex / Cursor</text>
+    <text x="1016" y="254" fill="#CCFBF1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="24">• Dynamic platform filtering</text>
+    <line x1="1016" y1="296" x2="1380" y2="296" stroke="#1B434E" stroke-width="2"/>
+    <text x="1016" y="340" fill="#2DD4BF" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="22" font-weight="700">[00:42] Pointer Mode</text>
+    <text x="1016" y="376" fill="#99F6E4" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="22">Saves tokens · Human review</text>
+  </g>
+
+  <!-- Footer bar -->
+  <text x="96" y="924" fill="#64748B" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="22">github.com/poususer/orca-video-reader</text>
+  <text x="1504" y="924" text-anchor="end" fill="#64748B" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="22">MIT LICENSE · LOCAL-FIRST · EN / 中文</text>
+</svg>

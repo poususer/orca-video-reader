@@ -227,8 +227,11 @@ test('i18n: renders English UI when uiLanguage is set to en', async () => {
   await view.unmount()
 })
 
-test('settings tab: supports one-click MCP bot registration and on-demand offline ASR install', async () => {
+test('settings tab: supports one-click MCP bot registration, disconnect, and on-demand offline ASR install', async () => {
   let registeredBot = ''
+  let unregisteredBot = ''
+  let unregisteredTool = ''
+  let connected = false
   let installCalled = false
   const host = mockHost({
     requests: {
@@ -248,7 +251,7 @@ test('settings tab: supports one-click MCP bot registration and on-demand offlin
           command: 'node /opt/vr/src/mcp/server.js',
           orcaCliCommand: 'orca bot tools add "node /opt/vr/src/mcp/server.js" --name video-reader',
           mcpJson: '{"mcpServers":{"video-reader":{"command":"node"}}}',
-          bots: [{ id: 'b1', name: '梅丽', agent: 'antigravity', connected: false }]
+          bots: [{ id: 'b1', name: '梅丽', agent: 'antigravity', connected, toolName: connected ? 'video-reader' : '', removable: connected }]
         },
         settings: {
           uiLanguage: 'zh',
@@ -266,7 +269,14 @@ test('settings tab: supports one-click MCP bot registration and on-demand offlin
       'library.list': () => ({ items: [] }),
       'mcp.registerBot': ({ botName }) => {
         registeredBot = botName
+        connected = true
         return { ok: true, message: `已接入 ${botName}` }
+      },
+      'mcp.unregisterBot': ({ botName, toolName }) => {
+        unregisteredBot = botName
+        unregisteredTool = toolName || ''
+        connected = false
+        return { ok: true, message: `已从 ${botName} 移除 ${unregisteredTool}` }
       },
       'asr.installLocal': () => {
         installCalled = true
@@ -275,8 +285,15 @@ test('settings tab: supports one-click MCP bot registration and on-demand offlin
     }
   })
   const homeView = await mount(panel, { host, persisted: { plugin: { tab: 'fetch' } } })
-  await homeView.press({ type: 'Button', text: '接入' })
+  const botSwitch = { type: 'Switch', label: '梅丽 (antigravity)' }
+  assert.equal(homeView.valueOf(botSwitch), false)
+  await homeView.toggle(botSwitch)
   assert.equal(registeredBot, '梅丽')
+  assert.equal(homeView.valueOf(botSwitch), true)
+  await homeView.toggle(botSwitch)
+  assert.equal(unregisteredBot, '梅丽')
+  assert.equal(unregisteredTool, 'video-reader')
+  assert.equal(homeView.valueOf(botSwitch), false)
   assert.deepEqual(homeView.errors, [])
   assert.deepEqual(homeView.warnings, [])
   await homeView.unmount()
@@ -419,6 +436,7 @@ test('home safety notice and settings ASR model Select fetch cleanly with zero w
   await homeView.unmount()
 
   const settingsView = await mount(panel, { host, persisted: { plugin: { tab: 'auth' } } })
+  await settingsView.toggle({ type: 'Collapsible', label: /云端 API 配置/ })
   await settingsView.press({ type: 'Button', text: '获取模型列表' })
   assert.ok(settingsView.find({ type: 'Text', text: '已获取 2 个模型' }))
   const asrSelect = settingsView.find({ type: 'Select', label: '转写模型' })
@@ -532,12 +550,12 @@ test('library: dynamic platform filter shows only present platforms and collapse
     }
   })
   const manyView = await mount(panel, { host: manyHost, persisted: { plugin: { tab: 'library' } } })
-  // Top 3 by count show as chips: B站 (3), YouTube (2), 抖音 (2)
+  // When >3 platforms exist, top 2 by count show as chips (B站, YouTube) so the bar stays single-line,
+  // and the remaining 3 (抖音, X, TikTok) collapse into the overflow Select dropdown.
   assert.ok(manyView.find({ type: 'Button', text: '全部' }))
   assert.ok(manyView.find({ type: 'Button', text: 'B站' }))
   assert.ok(manyView.find({ type: 'Button', text: 'YouTube' }))
-  assert.ok(manyView.find({ type: 'Button', text: '抖音' }))
-  // Overflow platforms (X, TikTok) are NOT rendered as chips, but inside the Select dropdown
+  assert.equal(manyView.find({ type: 'Button', text: '抖音' }), null)
   assert.equal(manyView.find({ type: 'Button', text: 'X' }), null)
   assert.equal(manyView.find({ type: 'Button', text: 'TikTok' }), null)
   const moreSelect = manyView.find({ type: 'Select', label: '更多平台' })

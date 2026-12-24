@@ -16,6 +16,8 @@ import {
   dedupeTextlib,
   loadDigest,
   loadUserSettings,
+  resolveAsrKeySlot,
+  resolveReaderKeySlot,
   saveDigest,
   saveUserSettings,
   toPublicSettings,
@@ -469,14 +471,27 @@ export function createStandaloneRuntime(overrides = {}) {
     getDigest: (id) => loadDigest(textlibRoot, id),
     saveDigest: (id, content) => saveDigest(textlibRoot, id, content),
     distill,
-    listReaderModels: (opts = {}) =>
-      listReaderModels({ mode: opts.mode, settings: { ...loadUserSettings(dataRoot), ...(opts.settingsPatch || {}) } }),
+    listReaderModels: (opts = {}) => {
+      const st = loadUserSettings(dataRoot);
+      const patch = opts.settingsPatch || {};
+      const nextBase = patch.readerApiBase !== undefined ? patch.readerApiBase : st.readerApiBase;
+      const slotKey = st.readerApiKeys?.[resolveReaderKeySlot(nextBase)] || "";
+      const merged = {
+        ...st,
+        ...patch,
+        readerApiKey: patch.readerApiKey || slotKey || (nextBase === st.readerApiBase ? st.readerApiKey : ""),
+      };
+      return listReaderModels({ mode: opts.mode, settings: merged });
+    },
     listAsrModels: (opts = {}) => {
       const st = loadUserSettings(dataRoot);
+      const nextProvider = opts.asrProvider || st.asrProvider || "";
+      const nextBase = opts.asrApiBase !== undefined ? opts.asrApiBase : st.asrApiBase || "";
+      const slotKey = st.asrApiKeys?.[resolveAsrKeySlot(nextBase, nextProvider)] || "";
       return listAsrModels({
-        provider: opts.asrProvider || st.asrProvider || "",
-        apiBase: opts.asrApiBase !== undefined ? opts.asrApiBase : st.asrApiBase || "",
-        apiKey: opts.asrApiKey || st.asrApiKey || "",
+        provider: nextProvider,
+        apiBase: nextBase,
+        apiKey: opts.asrApiKey || slotKey || (nextBase === st.asrApiBase ? st.asrApiKey : "") || "",
       });
     },
     cleanMarkdown: (raw, sourceType, opts) => cleanTranscriptMarkdown(raw, sourceType, opts),

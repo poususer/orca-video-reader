@@ -13,10 +13,21 @@ const DEFAULT_MODEL_SUBDIR = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17
 
 export const ASR_PROVIDERS = ["openai", "dashscope", "deepgram", "volcengine"];
 
-export function listPythonCandidates(explicitPython = "") {
+export function pluginVenvPythonPath(dataRoot = "") {
+  const root = dataRoot || path.join(os.homedir(), ".video-understand-mcp");
+  return process.platform === "win32"
+    ? path.join(root, "venv", "Scripts", "python.exe")
+    : path.join(root, "venv", "bin", "python");
+}
+
+export function listPythonCandidates(explicitPython = "", dataRoot = "") {
+  const defaultVenvPy = pluginVenvPythonPath(path.join(os.homedir(), ".video-understand-mcp"));
+  const customVenvPy = dataRoot ? pluginVenvPythonPath(dataRoot) : "";
   const staticCandidates = [
     explicitPython,
     process.env.ASR_PYTHON_PATH || "",
+    customVenvPy,
+    defaultVenvPy,
     "/opt/homebrew/bin/python3",
     "/usr/local/bin/python3",
     "/usr/bin/python3",
@@ -60,8 +71,8 @@ export function listPythonCandidates(explicitPython = "") {
   return out;
 }
 
-export function detectPythonWithSherpa(explicitPython = "") {
-  for (const py of listPythonCandidates(explicitPython)) {
+export function detectPythonWithSherpa(explicitPython = "", dataRoot = "") {
+  for (const py of listPythonCandidates(explicitPython, dataRoot)) {
     try {
       execFileSync(py, ["-c", "import sherpa_onnx"], {
         stdio: "ignore",
@@ -302,7 +313,7 @@ export function createAsrService({ dataRoot, getSettings, pythonPath = "", model
   let cachedModelDir = null;
 
   function resolveLocal() {
-    if (cachedPython === null) cachedPython = detectPythonWithSherpa(pythonPath);
+    if (cachedPython === null) cachedPython = detectPythonWithSherpa(pythonPath, dataRoot);
     if (cachedModelDir === null) cachedModelDir = detectSenseVoiceModelDir(dataRoot, modelDir);
     return { pythonBin: cachedPython, modelDir: cachedModelDir, ready: Boolean(cachedPython && cachedModelDir) };
   }

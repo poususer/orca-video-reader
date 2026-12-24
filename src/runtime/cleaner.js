@@ -13,13 +13,57 @@ export const DEFAULT_SETTINGS = {
   asrProvider: "openai", // "openai" | "dashscope" | "deepgram" | "volcengine"
   asrApiBase: "https://api.siliconflow.cn/v1",
   asrApiKey: "",
+  asrApiKeys: {},
   asrModel: "FunAudioLLM/SenseVoiceSmall",
   readerMode: "off", // "off" | "cli_codex" | "cli_agy" | "cli_claude" | "http"
   readerModel: "",
   readerApiBase: "",
   readerApiKey: "",
+  readerApiKeys: {},
   readerReuseAsrKey: true,
 };
+
+export function maskApiKey(key) {
+  const s = String(key || "").trim();
+  if (!s) return "";
+  if (s.length <= 6) return "•".repeat(s.length);
+  if (s.length <= 11) return `${s.slice(0, 2)}••••${s.slice(-3)}`;
+  return `${s.slice(0, 5)}••••••${s.slice(-4)}`;
+}
+
+export function resolveAsrKeySlot(apiBase = "", provider = "") {
+  const b = String(apiBase || "").trim().toLowerCase().replace(/\/+$/, "");
+  const p = String(provider || "").trim().toLowerCase();
+  if (b.includes("siliconflow.cn")) return "siliconflow";
+  if (p === "dashscope" || b.includes("dashscope.aliyuncs.com")) return "dashscope";
+  if (p === "volcengine" || b.includes("openspeech.bytedance.com")) return "volcengine";
+  if (p === "deepgram" || b.includes("api.deepgram.com")) return "deepgram";
+  if (b.includes("api.groq.com")) return "groq";
+  if (b.includes("api.openai.com")) return "openai";
+  if (b.includes("fireworks.ai")) return "fireworks";
+  return "custom";
+}
+
+export function resolveReaderKeySlot(apiBase = "") {
+  const b = String(apiBase || "").trim().toLowerCase().replace(/\/+$/, "");
+  if (!b || b.includes("siliconflow.cn")) return "siliconflow";
+  if (b.includes("dashscope.aliyuncs.com")) return "dashscope";
+  if (b.includes("api.deepseek.com")) return "deepseek";
+  if (b.includes("api.openai.com")) return "openai";
+  if (b.includes("127.0.0.1:11434") || b.includes("localhost:11434")) return "ollama";
+  return "custom";
+}
+
+function normalizeKeyMap(rawMap) {
+  const out = {};
+  if (!rawMap || typeof rawMap !== "object" || Array.isArray(rawMap)) return out;
+  for (const [k, v] of Object.entries(rawMap)) {
+    const slot = String(k || "").trim().toLowerCase();
+    const val = typeof v === "string" ? v.trim() : "";
+    if (slot && val) out[slot] = val;
+  }
+  return out;
+}
 
 export function settingsFilePath(dataRoot) {
   return path.join(dataRoot, "settings.json");
@@ -29,6 +73,11 @@ export function loadUserSettings(dataRoot) {
   try {
     const p = settingsFilePath(dataRoot);
     if (!fs.existsSync(p)) return { ...DEFAULT_SETTINGS };
+    try {
+      fs.chmodSync(p, 0o600);
+    } catch {
+      // ignore on platforms without POSIX chmod semantics
+    }
     const raw = JSON.parse(fs.readFileSync(p, "utf8"));
     const uiLanguage = ["auto", "zh", "en"].includes(raw?.uiLanguage) ? raw.uiLanguage : DEFAULT_SETTINGS.uiLanguage;
     const readMode = ["auto", "direct", "worker"].includes(raw?.readMode) ? raw.readMode : DEFAULT_SETTINGS.readMode;
@@ -42,14 +91,22 @@ export function loadUserSettings(dataRoot) {
       ? raw.asrProvider
       : DEFAULT_SETTINGS.asrProvider;
     const asrApiBase = typeof raw?.asrApiBase === "string" && raw.asrApiBase.trim() ? raw.asrApiBase.trim() : DEFAULT_SETTINGS.asrApiBase;
-    const asrApiKey = typeof raw?.asrApiKey === "string" ? raw.asrApiKey.trim() : "";
+    const asrApiKeys = normalizeKeyMap(raw?.asrApiKeys);
+    const asrSlot = resolveAsrKeySlot(asrApiBase, asrProvider);
+    const legacyAsrKey = typeof raw?.asrApiKey === "string" ? raw.asrApiKey.trim() : "";
+    if (legacyAsrKey && !asrApiKeys[asrSlot]) asrApiKeys[asrSlot] = legacyAsrKey;
+    const asrApiKey = asrApiKeys[asrSlot] || legacyAsrKey || "";
     const asrModel = typeof raw?.asrModel === "string" && raw.asrModel.trim() ? raw.asrModel.trim() : DEFAULT_SETTINGS.asrModel;
     const readerMode = ["off", "cli_codex", "cli_agy", "cli_claude", "http"].includes(raw?.readerMode)
       ? raw.readerMode
       : DEFAULT_SETTINGS.readerMode;
     const readerModel = typeof raw?.readerModel === "string" ? raw.readerModel.trim() : "";
     const readerApiBase = typeof raw?.readerApiBase === "string" ? raw.readerApiBase.trim() : "";
-    const readerApiKey = typeof raw?.readerApiKey === "string" ? raw.readerApiKey.trim() : "";
+    const readerApiKeys = normalizeKeyMap(raw?.readerApiKeys);
+    const readerSlot = resolveReaderKeySlot(readerApiBase);
+    const legacyReaderKey = typeof raw?.readerApiKey === "string" ? raw.readerApiKey.trim() : "";
+    if (legacyReaderKey && !readerApiKeys[readerSlot]) readerApiKeys[readerSlot] = legacyReaderKey;
+    const readerApiKey = readerApiKeys[readerSlot] || legacyReaderKey || "";
     const readerReuseAsrKey = typeof raw?.readerReuseAsrKey === "boolean" ? raw.readerReuseAsrKey : DEFAULT_SETTINGS.readerReuseAsrKey;
     return {
       uiLanguage,
@@ -62,11 +119,13 @@ export function loadUserSettings(dataRoot) {
       asrProvider,
       asrApiBase,
       asrApiKey,
+      asrApiKeys,
       asrModel,
       readerMode,
       readerModel,
       readerApiBase,
       readerApiKey,
+      readerApiKeys,
       readerReuseAsrKey,
     };
   } catch {
@@ -107,8 +166,19 @@ export function saveUserSettings(dataRoot, patch = {}) {
   if (typeof patch.asrApiBase === "string" && patch.asrApiBase.trim()) {
     next.asrApiBase = patch.asrApiBase.trim();
   }
+  next.asrApiKeys = normalizeKeyMap(next.asrApiKeys);
+  const targetAsrSlot = resolveAsrKeySlot(next.asrApiBase, next.asrProvider);
   if (typeof patch.asrApiKey === "string") {
-    next.asrApiKey = patch.asrApiKey.trim();
+    const k = patch.asrApiKey.trim();
+    if (k) {
+      next.asrApiKeys[targetAsrSlot] = k;
+      next.asrApiKey = k;
+    } else {
+      delete next.asrApiKeys[targetAsrSlot];
+      next.asrApiKey = "";
+    }
+  } else {
+    next.asrApiKey = next.asrApiKeys[targetAsrSlot] || "";
   }
   if (typeof patch.asrModel === "string" && patch.asrModel.trim()) {
     next.asrModel = patch.asrModel.trim();
@@ -122,20 +192,45 @@ export function saveUserSettings(dataRoot, patch = {}) {
   if (typeof patch.readerApiBase === "string") {
     next.readerApiBase = patch.readerApiBase.trim();
   }
+  next.readerApiKeys = normalizeKeyMap(next.readerApiKeys);
+  const targetReaderSlot = resolveReaderKeySlot(next.readerApiBase);
   if (typeof patch.readerApiKey === "string") {
-    next.readerApiKey = patch.readerApiKey.trim();
+    const k = patch.readerApiKey.trim();
+    if (k) {
+      next.readerApiKeys[targetReaderSlot] = k;
+      next.readerApiKey = k;
+    } else {
+      delete next.readerApiKeys[targetReaderSlot];
+      next.readerApiKey = "";
+    }
+  } else {
+    next.readerApiKey = next.readerApiKeys[targetReaderSlot] || "";
   }
   if (typeof patch.readerReuseAsrKey === "boolean") {
     next.readerReuseAsrKey = patch.readerReuseAsrKey;
   }
   const p = settingsFilePath(dataRoot);
   fs.mkdirSync(path.dirname(p), { recursive: true });
-  fs.writeFileSync(p, JSON.stringify(next, null, 2) + "\n", "utf8");
+  fs.writeFileSync(p, JSON.stringify(next, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
+  try {
+    fs.chmodSync(p, 0o600);
+  } catch {
+    // ignore on platforms without POSIX chmod semantics
+  }
   return next;
 }
 
 export function toPublicSettings(settings) {
   const s = settings || DEFAULT_SETTINGS;
+  const effectiveAsrKey = s.asrApiKey || process.env.ASR_API_KEY || "";
+  const asrApiKeysMasked = {};
+  for (const [k, v] of Object.entries(normalizeKeyMap(s.asrApiKeys))) {
+    asrApiKeysMasked[k] = maskApiKey(v);
+  }
+  const readerApiKeysMasked = {};
+  for (const [k, v] of Object.entries(normalizeKeyMap(s.readerApiKeys))) {
+    readerApiKeysMasked[k] = maskApiKey(v);
+  }
   return {
     uiLanguage: s.uiLanguage || "auto",
     readMode: s.readMode,
@@ -147,12 +242,16 @@ export function toPublicSettings(settings) {
     asrProvider: s.asrProvider || "openai",
     asrApiBase: s.asrApiBase || DEFAULT_SETTINGS.asrApiBase,
     asrModel: s.asrModel || DEFAULT_SETTINGS.asrModel,
-    hasAsrApiKey: Boolean(s.asrApiKey || process.env.ASR_API_KEY),
+    hasAsrApiKey: Boolean(effectiveAsrKey),
+    asrApiKeyMasked: maskApiKey(effectiveAsrKey),
+    asrApiKeysMasked,
     readerMode: s.readerMode || "off",
     readerModel: s.readerModel || "",
     readerApiBase: s.readerApiBase || "",
     readerReuseAsrKey: s.readerReuseAsrKey !== false,
     hasReaderApiKey: Boolean(s.readerApiKey),
+    readerApiKeyMasked: maskApiKey(s.readerApiKey || ""),
+    readerApiKeysMasked,
   };
 }
 

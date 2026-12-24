@@ -52,7 +52,7 @@ const READER_SYSTEM_PROMPT = [
   "3. Respond in the primary language of the video transcript (Chinese for Chinese videos, English for English videos).",
 ].join("\n");
 
-function findCliBinary(name, extraPaths = []) {
+function findCliBinary(name, extraPaths = [], { allowShellShim = true } = {}) {
   const isWin = process.platform === "win32";
   const candidates = [];
   for (const p of extraPaths) {
@@ -72,10 +72,12 @@ function findCliBinary(name, extraPaths = []) {
     // not on PATH
   }
   if (!candidates.length) return null;
-  // On Windows prefer .exe over .cmd/.ps1, and avoid .ps1 shims
+  // On Windows prefer .exe over .cmd/.bat, and avoid .ps1 shims.
+  // When allowShellShim is false (e.g. untrusted prompt passed in CLI args), strictly require a native .exe binary.
   if (isWin) {
     const exe = candidates.find((p) => /\.exe$/i.test(p));
     if (exe) return exe;
+    if (!allowShellShim) return null;
     const cmd = candidates.find((p) => /\.(cmd|bat)$/i.test(p));
     if (cmd) return cmd;
     const nonPs1 = candidates.find((p) => !/\.ps1$/i.test(p));
@@ -91,6 +93,7 @@ export function detectReaderClis() {
   const isWin = process.platform === "win32";
 
   const codex = findCliBinary("codex", isWin ? [path.join(appData, "npm", "codex.cmd")] : ["/opt/homebrew/bin/codex", "/usr/local/bin/codex"]);
+  // Strictly disallow .cmd/.bat shims for agy on Windows because --print passes untrusted text in argv
   const agy = findCliBinary(
     "agy",
     isWin
@@ -98,7 +101,8 @@ export function detectReaderClis() {
           path.join(localAppData, "Microsoft", "WinGet", "Links", "agy.exe"),
           path.join(localAppData, "Programs", "Antigravity", "agy.exe"),
         ]
-      : ["/opt/homebrew/bin/agy", "/usr/local/bin/agy"]
+      : ["/opt/homebrew/bin/agy", "/usr/local/bin/agy"],
+    { allowShellShim: false }
   );
   const claude = findCliBinary(
     "claude",
@@ -271,9 +275,13 @@ export async function runHttpQuarantinedReader({ settings, input, fetchImpl = gl
   };
 }
 
-function spawnIsolatedCli(cliPath, args, { cwd, stdinText, timeoutMs = 90000 }) {
+function spawnIsolatedCli(cliPath, args, { cwd, stdinText, timeoutMs = 90000, allowShellShim = true }) {
   return new Promise((resolve, reject) => {
     const isWinCmd = process.platform === "win32" && /\.(cmd|bat)$/i.test(cliPath);
+    if (isWinCmd && !allowShellShim) {
+      reject(new Error("安全限制：禁止通过 cmd.exe 执行 .cmd/.bat 包装脚本传递不可信文本参数，请使用原生可执行文件"));
+      return;
+    }
     const bin = isWinCmd ? "cmd.exe" : cliPath;
     const finalArgs = isWinCmd ? ["/d", "/v:off", "/c", cliPath, ...args] : args;
 
@@ -368,12 +376,16 @@ export async function runCliQuarantinedReader({ mode, model = "", input, clis = 
     }
 
     // cli_agy: Antigravity sandboxed non-interactive print mode inside empty dir
+    // Never invoke .cmd/.bat shims via cmd.exe /c when untrusted transcript text is passed in argv.
+    if (/\.(cmd|bat)$/i.test(binInfo.path)) {
+      throw new Error("安全限制：cli_agy 拒绝通过 Windows .cmd/.bat 包装脚本传递不可信视频文本，请安装原生 agy.exe 或改用 cli_codex / cli_claude / http 模式");
+    }
     // Cap prompt to 24,000 chars to stay safely below Windows CreateProcess 32KB limit
     const agyPrompt = combinedPrompt.length > 24000 ? `${combinedPrompt.slice(0, 24000)}\n...(truncated)` : combinedPrompt;
     const args = ["--sandbox", "--disable-slash-commands"];
     if (safeModel) args.push("--model", safeModel);
     args.push("--print", agyPrompt);
-    const { stdout } = await spawnImpl(binInfo.path, args, { cwd: emptyDir, stdinText: null });
+    const { stdout } = await spawnImpl(binInfo.path, args, { cwd: emptyDir, stdinText: null, allowShellShim: false });
     return { provider: mode, model: safeModel || "agy-default", raw: stdout };
   } finally {
     try {

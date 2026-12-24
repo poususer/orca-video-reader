@@ -25,12 +25,16 @@ export interface ReadSettings {
   asrApiBase: string
   asrModel: string
   hasAsrApiKey: boolean
+  asrApiKeyMasked?: string
+  asrApiKeysMasked?: Record<string, string>
   asrApiKey?: string
   readerMode?: ReaderMode
   readerModel?: string
   readerApiBase?: string
   readerReuseAsrKey?: boolean
   hasReaderApiKey?: boolean
+  readerApiKeyMasked?: string
+  readerApiKeysMasked?: Record<string, string>
   readerApiKey?: string
 }
 
@@ -45,12 +49,15 @@ export interface OrcaBotSummary {
   name: string
   agent: string
   connected?: boolean
+  toolName?: string
+  removable?: boolean
 }
 
 export interface McpSetupInfo {
   serverPath: string
   command: string
   orcaCliCommand: string
+  orcaCliRemoveCommand?: string
   claudeCliCommand?: string
   codexCliCommand?: string
   mcpJson: string
@@ -171,6 +178,7 @@ declare module 'orca' {
     'bili.qrPoll': { input: { qrcodeKey: string }; output: QrPollOutput }
     'bili.logout': { output: { ok: boolean; message: string } }
     'mcp.registerBot': { input: { botName: string }; output: { ok: boolean; message: string } }
+    'mcp.unregisterBot': { input: { botName: string; toolName?: string }; output: { ok: boolean; message: string } }
     'mcp.registerAllBots': { input: { botNames: string[] }; output: { ok: boolean; message: string } }
     'asr.installLocal': { output: { ok: boolean; status?: 'running' | 'done' | 'error'; message: string } }
   }
