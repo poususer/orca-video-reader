@@ -272,12 +272,17 @@ test('settings tab: supports one-click MCP bot registration and on-demand offlin
       }
     }
   })
-  const view = await mount(panel, { host, persisted: { plugin: { tab: 'auth' } } })
-  await view.press({ type: 'Button', text: '接入' })
+  const homeView = await mount(panel, { host, persisted: { plugin: { tab: 'fetch' } } })
+  await homeView.press({ type: 'Button', text: '接入' })
   assert.equal(registeredBot, '梅丽')
-  await view.press({ type: 'Button', text: '按需下载离线模型（~240MB）' })
+  assert.deepEqual(homeView.errors, [])
+  assert.deepEqual(homeView.warnings, [])
+  await homeView.unmount()
+
+  const settingsView = await mount(panel, { host, persisted: { plugin: { tab: 'auth' } } })
+  await settingsView.press({ type: 'Button', text: '按需下载离线模型（~240MB）' })
   assert.equal(installCalled, true)
-  assert.deepEqual(view.errors, [])
-  assert.deepEqual(view.warnings, [])
-  await view.unmount()
+  assert.deepEqual(settingsView.errors, [])
+  assert.deepEqual(settingsView.warnings, [])
+  await settingsView.unmount()
 })

@@ -630,23 +630,9 @@ export default function Panel() {
           value={tab}
           onChange={(v) => set(activeTab, v as TabId)}
         >
-          <Tab value="fetch" label={m.tabFetch} icon="download">
+          <Tab value="fetch" label={m.tabFetch} icon="blocks">
             <Box paddingY="sm">
               <Stack gap="md">
-                {st?.mcp?.bots && st.mcp.bots.length > 0 && st.mcp.bots.every((b) => !b.connected) ? (
-                  <Callout tone="accent" icon="link" title={m.mcpBannerTitle}>
-                    <Stack gap="xs">
-                      <Text size="xs" muted>
-                        {m.mcpBannerDesc}
-                      </Text>
-                      <Row>
-                        <Button size="xs" variant="outline" icon="settings" onPress={() => set(activeTab, 'auth')}>
-                          {m.mcpBannerAction}
-                        </Button>
-                      </Row>
-                    </Stack>
-                  </Callout>
-                ) : null}
                 <Box padding="md" radius="lg" border background="card">
                   <Stack gap="md">
                     <Stack gap="xs">
@@ -755,6 +741,117 @@ export default function Panel() {
                     </Callout>
                   )
                 ) : null}
+
+                <Box padding="md" radius="lg" border background="card">
+                  <Stack gap="sm">
+                    <Stack gap="none">
+                      <Heading level={3}>{m.readStrategyTitle}</Heading>
+                      <Text size="xs" muted>
+                        {m.readStrategyDesc}
+                      </Text>
+                    </Stack>
+                    <Select
+                      label={m.readModeLabel}
+                      value={read(readModeAtom)}
+                      options={[
+                        { value: 'auto', label: lang === 'en' ? 'Auto (delegate long/flagged text to read-only worker)' : '自动分流（超阈值或高风险由只读助手提纯复用）' },
+                        { value: 'direct', label: lang === 'en' ? 'Always read compact text directly' : '始终由主 Bot 直接阅读精简语料' },
+                        { value: 'worker', label: lang === 'en' ? 'Max Isolation · always digest via read-only worker first' : '最高安全隔离 · 始终先由只读助手提纯再阅读' }
+                      ]}
+                      onChange={(v) => {
+                        const mode = v as 'auto' | 'direct' | 'worker'
+                        set(readModeAtom, mode)
+                        void saveReadSettings({ readMode: mode })
+                      }}
+                    />
+                    <Input
+                      label={m.thresholdLabel}
+                      placeholder="5000"
+                      value={read(thresholdInputAtom)}
+                      onChange={(v) => set(thresholdInputAtom, v)}
+                      onSubmit={() => void saveReadSettings()}
+                    />
+                  </Stack>
+                </Box>
+
+                <Box padding="md" radius="lg" border background="card">
+                  <Stack gap="sm">
+                    <Row justify="between" align="center" wrap>
+                      <Stack gap="none">
+                        <Heading level={3}>{m.mcpTitle}</Heading>
+                        <Text size="xs" muted>
+                          {m.mcpDesc}
+                        </Text>
+                      </Stack>
+                      {st?.mcp?.bots && st.mcp.bots.some((b) => !b.connected) ? (
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          disabled={read(mcpBusyBotAtom) !== null}
+                          onPress={() => void registerAllMcpBots()}
+                        >
+                          {read(mcpBusyBotAtom) === '__ALL__' ? m.mcpBtnRegistering : m.mcpBtnRegisterAll}
+                        </Button>
+                      ) : null}
+                    </Row>
+                    {st?.mcp?.bots && st.mcp.bots.length > 0 ? (
+                      <Stack gap="xs">
+                        {st.mcp.bots.map((b) => (
+                          <Row key={b.id} justify="between" align="center">
+                            <Text size="sm">
+                              {b.agent ? `${b.name} (${b.agent})` : b.name}
+                            </Text>
+                            {b.connected ? (
+                              <Badge tone="success">{m.mcpBtnConnected}</Badge>
+                            ) : (
+                              <Button
+                                size="xs"
+                                variant="outline"
+                                icon="link"
+                                disabled={read(mcpBusyBotAtom) !== null}
+                                onPress={() => void registerMcpBot(b.name)}
+                              >
+                                {read(mcpBusyBotAtom) === b.name ? m.mcpBtnRegistering : m.mcpBtnRegister}
+                              </Button>
+                            )}
+                          </Row>
+                        ))}
+                        {read(mcpTipAtom) ? (
+                          <Callout tone={read(mcpTipAtom)?.ok ? 'success' : 'danger'}>
+                            <Text size="xs">{read(mcpTipAtom)?.text}</Text>
+                          </Callout>
+                        ) : null}
+                      </Stack>
+                    ) : st?.mcp?.orcaCliCommand ? (
+                      <Stack gap="xs">
+                        <Text size="xs" muted>
+                          {m.mcpNoBotsHint}
+                        </Text>
+                        <Code block>{st.mcp.orcaCliCommand}</Code>
+                      </Stack>
+                    ) : null}
+                    {st?.mcp?.mcpJson ? (
+                      <Collapsible title={m.mcpOtherAgents} defaultOpen={false}>
+                        <Stack gap="xs">
+                          {st.mcp.claudeCliCommand ? (
+                            <>
+                              <Text size="xs" muted>{m.mcpClaudeHint}</Text>
+                              <Code block>{st.mcp.claudeCliCommand}</Code>
+                            </>
+                          ) : null}
+                          {st.mcp.codexCliCommand ? (
+                            <>
+                              <Text size="xs" muted>{m.mcpCodexHint}</Text>
+                              <Code block>{st.mcp.codexCliCommand}</Code>
+                            </>
+                          ) : null}
+                          <Text size="xs" muted>{m.mcpCursorHint}</Text>
+                          <Code block>{st.mcp.mcpJson}</Code>
+                        </Stack>
+                      </Collapsible>
+                    ) : null}
+                  </Stack>
+                </Box>
               </Stack>
             </Box>
           </Tab>
@@ -912,85 +1009,6 @@ export default function Panel() {
                   </Stack>
                 </Box>
 
-                <Box padding="md" radius="lg" border background="card">
-                  <Stack gap="sm">
-                    <Row justify="between" align="center" wrap>
-                      <Stack gap="none">
-                        <Heading level={3}>{m.mcpTitle}</Heading>
-                        <Text size="xs" muted>
-                          {m.mcpDesc}
-                        </Text>
-                      </Stack>
-                      {st?.mcp?.bots && st.mcp.bots.some((b) => !b.connected) ? (
-                        <Button
-                          size="xs"
-                          variant="outline"
-                          disabled={read(mcpBusyBotAtom) !== null}
-                          onPress={() => void registerAllMcpBots()}
-                        >
-                          {read(mcpBusyBotAtom) === '__ALL__' ? m.mcpBtnRegistering : m.mcpBtnRegisterAll}
-                        </Button>
-                      ) : null}
-                    </Row>
-                    {st?.mcp?.bots && st.mcp.bots.length > 0 ? (
-                      <Stack gap="xs">
-                        {st.mcp.bots.map((b) => (
-                          <Row key={b.id} justify="between" align="center">
-                            <Text size="sm">
-                              {b.agent ? `${b.name} (${b.agent})` : b.name}
-                            </Text>
-                            {b.connected ? (
-                              <Badge tone="success">{m.mcpBtnConnected}</Badge>
-                            ) : (
-                              <Button
-                                size="xs"
-                                variant="outline"
-                                icon="link"
-                                disabled={read(mcpBusyBotAtom) !== null}
-                                onPress={() => void registerMcpBot(b.name)}
-                              >
-                                {read(mcpBusyBotAtom) === b.name ? m.mcpBtnRegistering : m.mcpBtnRegister}
-                              </Button>
-                            )}
-                          </Row>
-                        ))}
-                        {read(mcpTipAtom) ? (
-                          <Callout tone={read(mcpTipAtom)?.ok ? 'success' : 'danger'}>
-                            <Text size="xs">{read(mcpTipAtom)?.text}</Text>
-                          </Callout>
-                        ) : null}
-                      </Stack>
-                    ) : st?.mcp?.orcaCliCommand ? (
-                      <Stack gap="xs">
-                        <Text size="xs" muted>
-                          {m.mcpNoBotsHint}
-                        </Text>
-                        <Code block>{st.mcp.orcaCliCommand}</Code>
-                      </Stack>
-                    ) : null}
-                    {st?.mcp?.mcpJson ? (
-                      <Collapsible title={m.mcpOtherAgents} defaultOpen={false}>
-                        <Stack gap="xs">
-                          {st.mcp.claudeCliCommand ? (
-                            <>
-                              <Text size="xs" muted>{m.mcpClaudeHint}</Text>
-                              <Code block>{st.mcp.claudeCliCommand}</Code>
-                            </>
-                          ) : null}
-                          {st.mcp.codexCliCommand ? (
-                            <>
-                              <Text size="xs" muted>{m.mcpCodexHint}</Text>
-                              <Code block>{st.mcp.codexCliCommand}</Code>
-                            </>
-                          ) : null}
-                          <Text size="xs" muted>{m.mcpCursorHint}</Text>
-                          <Code block>{st.mcp.mcpJson}</Code>
-                        </Stack>
-                      </Collapsible>
-                    ) : null}
-                  </Stack>
-                </Box>
-
                 {lang === 'zh' ? (
                   biliAccountCard
                 ) : (
@@ -1007,28 +1025,6 @@ export default function Panel() {
                         {m.readAsrDesc}
                       </Text>
                     </Stack>
-                    <Select
-                      label={m.readModeLabel}
-                      value={read(readModeAtom)}
-                      options={[
-                        { value: 'auto', label: lang === 'en' ? 'Auto (delegate long/flagged text to read-only worker)' : '自动分流（超阈值或高风险由只读助手提纯复用）' },
-                        { value: 'direct', label: lang === 'en' ? 'Always read compact text directly' : '始终由主 Bot 直接阅读精简语料' },
-                        { value: 'worker', label: lang === 'en' ? 'Max Isolation · always digest via read-only worker first' : '最高安全隔离 · 始终先由只读助手提纯再阅读' }
-                      ]}
-                      onChange={(v) => {
-                        const mode = v as 'auto' | 'direct' | 'worker'
-                        set(readModeAtom, mode)
-                        void saveReadSettings({ readMode: mode })
-                      }}
-                    />
-                    <Input
-                      label={m.thresholdLabel}
-                      placeholder="5000"
-                      value={read(thresholdInputAtom)}
-                      onChange={(v) => set(thresholdInputAtom, v)}
-                      onSubmit={() => void saveReadSettings()}
-                    />
-                    <Separator />
                     <Select
                       label={m.asrModeLabel}
                       value={read(asrModeAtom)}
