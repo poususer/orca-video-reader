@@ -12,6 +12,7 @@ export interface LibraryItemSummary {
 }
 
 export interface ReadSettings {
+  uiLanguage?: 'auto' | 'zh' | 'en'
   readMode: 'auto' | 'direct' | 'worker'
   workerThresholdChars: number
   douyinMatchBilibili: boolean

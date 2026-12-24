@@ -51,7 +51,9 @@ export function detectFfmpeg(explicitPath = "") {
   const candidates = [
     explicitPath,
     process.env.FFMPEG_PATH || "",
-    path.join(os.homedir(), ".dsh", "plugins-data", "aurabot", "v2", "data", "framework", "tools", "ffmpeg", "ffmpeg.exe"),
+    "/opt/homebrew/bin/ffmpeg",
+    "/usr/local/bin/ffmpeg",
+    "/usr/bin/ffmpeg",
   ].filter(Boolean);
 
   for (const c of candidates) {
@@ -60,7 +62,7 @@ export function detectFfmpeg(explicitPath = "") {
 
   try {
     const cmd = process.platform === "win32" ? "where" : "which";
-    const out = execFileSync(cmd, ["ffmpeg"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    const out = execFileSync(cmd, ["ffmpeg"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5000 });
     const first = out.split(/\r?\n/).map((s) => s.trim()).find(Boolean);
     if (first && fs.existsSync(first)) return first;
   } catch {
@@ -83,27 +85,17 @@ export function createStandaloneRuntime(overrides = {}) {
   const defaultDataDir = path.join(os.homedir(), ".video-understand-mcp");
   const dataRoot = overrides.dataDir || process.env.VIDEO_UNDERSTAND_DATA_DIR || defaultDataDir;
 
-  // Prefer explicit TEXTLIB_ROOT, otherwise reuse existing shared Aurabot textlib if present, else local dataRoot/textlib
-  const sharedAurabotTextlib = path.join(
-    os.homedir(),
-    ".dsh",
-    "plugins-data",
-    "aurabot",
-    "v2",
-    "data",
-    "textlib"
-  );
   const textlibRoot =
     overrides.textlibRoot ||
     process.env.TEXTLIB_ROOT ||
-    (fs.existsSync(sharedAurabotTextlib) ? sharedAurabotTextlib : path.join(dataRoot, "textlib"));
+    path.join(dataRoot, "textlib");
 
   const ffmpegBin = detectFfmpeg(overrides.ffmpegPath || "");
   const ytDlpBin = detectYtDlp(overrides.ytDlpPath || "");
   const bridgeUrl =
     overrides.bridgeUrl !== undefined
       ? String(overrides.bridgeUrl || "").trim()
-      : String(process.env.AURABOT_BRIDGE_URL ?? "http://127.0.0.1:18799").trim();
+      : String(process.env.VIDEO_BRIDGE_URL || process.env.AURABOT_BRIDGE_URL || "").trim();
 
   const sessionPath = overrides.biliSessionPath || defaultBiliSessionPath(dataRoot);
   const resolveBiliCookie = () => {
@@ -358,7 +350,7 @@ export function createStandaloneRuntime(overrides = {}) {
         }
       }
       const hint = !config.biliCookie
-        ? "（提示：B 站 AI 字幕需登录态，请在 .env 中配置 BILI_COOKIE 实现 100% 脱离 DSH 独立抓取）"
+        ? "（提示：B 站 AI 字幕需登录态，请在插件「设置」中扫码登录 B 站或在 .env 配置 BILI_COOKIE）"
         : "";
       throw new Error(`${standaloneErr?.message || "视频理解失败"}${hint}`);
     }

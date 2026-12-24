@@ -1,6 +1,10 @@
 .env
 .env.*
 !.env.example
+.orca/
+orca-plugin/.orca/
+assets/bili-qr*.png
+orca-plugin/assets/bili-qr*.png
 data/
 node_modules/
 *.log

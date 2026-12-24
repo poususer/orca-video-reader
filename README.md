@@ -1,35 +1,65 @@
-# Video Reader (`video-understand-mcp`)
+# Video Reader (Orca Plugin + MCP Server)
 
-面向 Orca、Codex CLI 与 Claude Code 的独立视频阅读器、本地语义文本库与 MCP Server（支持 B 站 WBI 字幕 / 抖音解析 / 分段 ASR / 零成本清洗 / 可复用提纯要点）。
+> Turn YouTube, X (Twitter), TikTok, Bilibili, Douyin & 1,000+ video sites into a searchable, prompt-injection-hardened local note library for AI agents.
+>
+> 把 YouTube、X、TikTok、B 站、抖音等全球 1,000+ 平台视频变成可检索、防提示词注入的本地笔记库（原生 Orca 插件 + 标准 MCP Server）。
 
-从 DSH / Aurabot 中彻底解耦，可同时接入 **Orca Bot**、**Codex CLI**、**Claude Code** 或任意支持标准 MCP (stdio) 的客户端；与本地语义文本库共享存档，采用**指针返回 + 按行局部读取**模式避免长字幕撑爆对话上下文。
+---
 
-## 快速开始
+## Highlights / 核心特性
 
-### 1. 环境要求
-- Node.js >= 20（零 `npm install` 依赖）
-- 可选：复制 `.env.example` 为 `.env`，填入 `BILI_COOKIE` 即可 100% 脱离 DSH 独立抓取 B 站 AI 字幕。
+- **Global + China Tailored Extraction / 全球通用 + 国内深度特调**
+  - **1,000+ Global Sites via `yt-dlp`**: YouTube, X/Twitter, TikTok, Vimeo, Twitch, podcasts, and more. Fetches official/auto captions first (0 video download, 0 ASR cost), falling back to chunked audio ASR when captions are unavailable.
+  - **Bilibili & Douyin Native Engine**: Built-in Bilibili QR login (local-only credentials), WBI AI subtitles, top comments & hot danmaku; Douyin keyless share-page extraction + optional Bilibili mirror subtitle matching.
+- **Dual-Mode ASR / 云端 + 本机离线双模语音转写**
+  - **Local Offline (Free)**: Runs `sherpa-onnx` SenseVoice int8 locally on CPU — zero API fees, audio never leaves your machine.
+  - **Cloud API Presets**: Native support for OpenAI, Groq, Deepgram Nova-3, Aliyun DashScope (`qwen3-asr-flash`), SiliconFlow, Fireworks, Volcengine Doubao, and custom OpenAI-compatible endpoints.
+- **5-Layer Indirect Prompt-Injection Defense / 5 层防提示词注入架构**
+  - **O(n) Deterministic Sanitizer**: Strips zero-width/bidi controls, Unicode Tag smuggling (`U+E0000`), hidden HTML comments/`<script>`, and neutralizes single-line, multiline, and nested Markdown image exfiltration (`![...](url)`).
+  - **Random-Nonce Untrusted Envelope**: Every MCP transcript/digest output is wrapped in `<untrusted_video_content nonce="...">` with closing-tag escaping and MCP `initialize.instructions`.
+  - **Zero False-Positive Alerts**: Dual-signal heuristic flags suspicious lines without mutating or deleting normal AI-security / coding tutorials.
+  - **Read-Only Delegation Strategy**: Long or flagged transcripts automatically guide agents to delegate digestion to a read-only, tool-less worker; comments & danmaku are excluded from default MCP `cleaned` views unless explicitly requested.
+  - **SSRF Guard**: Blocks localhost, private IPs, and non-HTTP(S) schemes before calling `yt-dlp`.
+- **Bilingual UI (EN / 中文) / 中英双语界面**
+  - Auto-follows system locale (`zh` → 简体中文, others → English) with a manual toggle in Settings.
 
-### 2. 接入 Orca Bot
+---
+
+## Quick Start / 快速上手
+
+### 1. Install as an Orca Plugin / 作为 Orca 插件安装
 ```bash
-orca bot tools add "node C:/agent_project/video-understand-mcp/src/mcp/server.js" --name video-understand
+# Install from this repository
+orca plugin install https://github.com/<owner>/<repo>
+
+# Or load locally for development
+orca plugin dev load .
 ```
 
-### 3. MCP 暴露工具
-- `video_understand`：抓取视频字幕/语音并归档至本地文本库，返回精简元数据、字数与存档文件路径（指针模式）。
-- `textlib_find`：按关键词、标题或链接检索本地已归档视频。
-- `textlib_show`：按行区间（`startLine`/`endLine`）局部精读存档正文。
-- `textlib_remove`：将误抓或污染条目移入回收站并刷新索引。
-- `video_status`：检查 Cookie、FFmpeg、文本库与缓存状态。
+### 2. Optional Dependencies / 可选依赖
+- **Global sites (YouTube / X / TikTok)** & **Audio ASR**:
+  - macOS: `brew install yt-dlp ffmpeg`
+  - Windows / Linux: `pip install yt-dlp` and install `ffmpeg` on `PATH`
+- **Local Offline ASR** (optional): `pip install sherpa-onnx soundfile numpy` and place `sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17` under `~/.video-understand-mcp/models/`.
 
-### 4. CLI 与测试
+### 3. Use as a Standalone MCP Server / 作为独立 MCP Server 使用
+Works with Orca, Claude Code, Codex CLI, Cursor, and any MCP client:
 ```bash
-npm run check
-npm test
-node src/cli.js status
-node src/cli.js understand https://www.bilibili.com/video/BV1W51izBEwF/
+node ./src/mcp/server.js
+```
+Exposed tools: `video_understand`, `textlib_find`, `textlib_show`, `textlib_save_digest`, `textlib_remove`, `video_settings`, `video_status`.
+
+---
+
+## Development & Verification / 开发与测试
+```bash
+npm test                  # Node unit tests (guard, ytdlp, asr, cleaner, mcp)
+orca plugin test .        # Orca panel & worker tests
+orca plugin check .       # Manifest & component static check
+orca plugin release-entry . --json
 ```
 
-## License
+---
 
-MIT + NO CLAUDE License (`MITNC-1.0`), see [LICENSE](./LICENSE).
+## License / 开源协议
+Licensed under **MITNC-1.0** — see [LICENSE](./LICENSE).

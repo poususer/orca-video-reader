@@ -185,3 +185,41 @@ test('auth tab: generates the QR image and shows status', async () => {
   assert.deepEqual(view.refusals, [])
   await view.unmount()
 })
+
+test('i18n: renders English UI when uiLanguage is set to en', async () => {
+  const host = mockHost({
+    requests: {
+      'status.get': () => ({
+        hasBiliCookie: false,
+        biliUname: '',
+        biliMid: '',
+        ffmpegReady: false,
+        ytDlpReady: false,
+        asrLocalReady: false,
+        asrCloudReady: false,
+        textlibRoot: '/tmp/textlib',
+        itemCount: 0,
+        bridgeFallbackUrl: '',
+        settings: {
+          uiLanguage: 'en',
+          readMode: 'auto',
+          workerThresholdChars: 5000,
+          douyinMatchBilibili: true,
+          fetchComments: false,
+          fetchDanmaku: false,
+          asrMode: 'auto',
+          asrApiBase: 'https://api.siliconflow.cn/v1',
+          asrModel: 'FunAudioLLM/SenseVoiceSmall',
+          hasAsrApiKey: false
+        }
+      }),
+      'library.list': () => ({ items: [] })
+    }
+  })
+  const view = await mount(panel, { host, persisted: { plugin: { tab: 'fetch' } } })
+  assert.ok(view.find({ type: 'Button', text: 'Fetch & Save' }))
+  assert.ok(view.find({ type: 'Heading', text: 'Paste a video URL' }))
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  await view.unmount()
+})

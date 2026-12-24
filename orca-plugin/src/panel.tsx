@@ -6,6 +6,7 @@ import {
   Callout,
   Code,
   CodeView,
+  Collapsible,
   derived,
   EmptyState,
   Heading,
@@ -31,6 +32,7 @@ import {
   type PanelContext
 } from 'orca'
 import type { LibraryItemSummary, StatusOutput, UnderstandOutput } from './protocol'
+import { getMessages, resolveUiLang, type ResolvedLang, type UiLanguagePref } from './i18n'
 
 type TabId = 'fetch' | 'library' | 'auth'
 type PlatformFilter = 'all' | 'bilibili' | 'douyin' | 'other'
@@ -83,6 +85,8 @@ const previewAtom = atom<{
   injectionLines: number[]
 } | null>(null)
 
+const uiLangPrefAtom = atom<UiLanguagePref>('auto')
+const resolvedLangAtom = derived<ResolvedLang>(() => resolveUiLang(read(uiLangPrefAtom)))
 const readModeAtom = atom<'auto' | 'direct' | 'worker'>('auto')
 const thresholdInputAtom = atom('5000')
 const douyinMatchAtom = atom(true)
@@ -121,25 +125,29 @@ const qrState = atom<{
 } | null>(null)
 const busyAuth = atom(false)
 
-function platformLabel(sourceType: string, route?: string): string {
-  if (sourceType === 'bilibili') return 'B站'
-  if (sourceType === 'douyin') return route === 'subtitle' ? '抖音 · 匹配B站字幕' : '抖音'
+function platformLabel(sourceType: string, route?: string, lang: ResolvedLang = 'zh'): string {
+  if (sourceType === 'bilibili') return lang === 'en' ? 'Bilibili' : 'B站'
+  if (sourceType === 'douyin') {
+    if (lang === 'en') return route === 'subtitle' ? 'Douyin · Bilibili Sub' : 'Douyin'
+    return route === 'subtitle' ? '抖音 · 匹配B站字幕' : '抖音'
+  }
   if (sourceType === 'youtube') return 'YouTube'
   if (sourceType === 'x') return 'X / Twitter'
   if (sourceType === 'tiktok') return 'TikTok'
-  if (sourceType === 'xiaohongshu') return '小红书'
-  if (sourceType === 'weibo') return '微博'
+  if (sourceType === 'xiaohongshu') return lang === 'en' ? 'Xiaohongshu' : '小红书'
+  if (sourceType === 'weibo') return lang === 'en' ? 'Weibo' : '微博'
   if (sourceType === 'vimeo') return 'Vimeo'
-  if (sourceType === 'webvideo') return '网页视频'
-  return sourceType || '其他'
+  if (sourceType === 'webvideo') return lang === 'en' ? 'Web Video' : '网页视频'
+  return sourceType || (lang === 'en' ? 'Other' : '其他')
 }
 
-function itemSubtitle(item: LibraryItemSummary): string {
+function itemSubtitle(item: LibraryItemSummary, lang: ResolvedLang): string {
+  const m = getMessages(lang)
   const parts: string[] = []
   if (item.author) parts.push(item.author)
-  parts.push(platformLabel(item.sourceType, item.route))
-  if (item.wordCount > 0) parts.push(`${item.wordCount} 字`)
-  if (item.hasDigest) parts.push('已提纯')
+  parts.push(platformLabel(item.sourceType, item.route, lang))
+  if (item.wordCount > 0) parts.push(m.wordsUnit(item.wordCount))
+  if (item.hasDigest) parts.push(m.digestedTag)
   return parts.join(' · ')
 }
 
@@ -156,6 +164,7 @@ async function refreshAll(): Promise<void> {
   set(statusAtom, st)
   set(allItemsAtom, lib.items)
   if (st?.settings) {
+    set(uiLangPrefAtom, (st.settings.uiLanguage as UiLanguagePref) || 'auto')
     set(readModeAtom, st.settings.readMode)
     set(thresholdInputAtom, String(st.settings.workerThresholdChars))
     set(douyinMatchAtom, st.settings.douyinMatchBilibili !== false)
@@ -170,12 +179,14 @@ async function refreshAll(): Promise<void> {
 }
 
 async function saveReadSettings(patchOverride?: {
+  uiLanguage?: UiLanguagePref
   readMode?: 'auto' | 'direct' | 'worker'
   douyinMatchBilibili?: boolean
   fetchComments?: boolean
   fetchDanmaku?: boolean
   asrMode?: 'auto' | 'cloud' | 'local'
 }): Promise<void> {
+  const uiLanguage = patchOverride?.uiLanguage ?? read(uiLangPrefAtom)
   const mode = patchOverride?.readMode ?? read(readModeAtom)
   const matchBili = patchOverride?.douyinMatchBilibili ?? read(douyinMatchAtom)
   const comments = patchOverride?.fetchComments ?? read(fetchCommentsAtom)
@@ -184,6 +195,7 @@ async function saveReadSettings(patchOverride?: {
   const threshold = Number(read(thresholdInputAtom))
   const apiKey = read(asrApiKeyInputAtom).trim()
   const patch: Record<string, any> = {
+    uiLanguage,
     readMode: mode,
     douyinMatchBilibili: matchBili,
     fetchComments: comments,
@@ -199,6 +211,7 @@ async function saveReadSettings(patchOverride?: {
   }
   const res = await plugin.request('settings.update', patch)
   if (res.ok) {
+    set(uiLangPrefAtom, (res.settings.uiLanguage as UiLanguagePref) || 'auto')
     set(readModeAtom, res.settings.readMode)
     set(thresholdInputAtom, String(res.settings.workerThresholdChars))
     set(douyinMatchAtom, res.settings.douyinMatchBilibili)
@@ -210,11 +223,10 @@ async function saveReadSettings(patchOverride?: {
     set(asrModelAtom, res.settings.asrModel)
     set(hasAsrApiKeyAtom, Boolean(res.settings.hasAsrApiKey))
     if (apiKey) set(asrApiKeyInputAtom, '')
+    const m = getMessages(resolveUiLang((res.settings.uiLanguage as UiLanguagePref) || 'auto'))
     set(
       settingsSavedTip,
-      apiKey
-        ? '已保存 · 云端 ASR Key 已生效'
-        : `已保存 · 分流阈值 ${res.settings.workerThresholdChars} 字`
+      apiKey ? m.savedKeyTip : m.savedThresholdTip(res.settings.workerThresholdChars)
     )
     await refreshAll()
   }
@@ -388,7 +400,8 @@ export function setup(ctx: PanelContext): void {
 }
 
 /** One archive row: the left side opens the detail, the delete button sits at the far right. */
-function renderLibraryRow(item: LibraryItemSummary, confirming: boolean) {
+function renderLibraryRow(item: LibraryItemSummary, confirming: boolean, lang: ResolvedLang) {
+  const m = getMessages(lang)
   if (confirming) {
     return (
       <Box
@@ -404,17 +417,17 @@ function renderLibraryRow(item: LibraryItemSummary, confirming: boolean) {
       >
         <Box grow>
           <Text size="sm" weight="medium" truncate>
-            删除「{item.title}」？
+            {m.confirmDeleteTitle(item.title)}
           </Text>
           <Text size="xs" muted>
-            会同时移除本地存档，无法恢复
+            {m.confirmDeleteDesc}
           </Text>
         </Box>
         <Button size="xs" variant="ghost" onPress={() => set(pendingRemove, null)}>
-          取消
+          {m.btnCancel}
         </Button>
         <Button size="xs" tone="danger" onPress={() => void removeItem(item)}>
-          确认删除
+          {m.btnConfirmDelete}
         </Button>
       </Box>
     )
@@ -431,10 +444,10 @@ function renderLibraryRow(item: LibraryItemSummary, confirming: boolean) {
       paddingY="xs"
     >
       <Box grow minWidth={0}>
-        <List label={`存档：${item.title}`}>
+        <List label={item.title}>
           <ListItem
             title={item.title}
-            description={itemSubtitle(item)}
+            description={itemSubtitle(item, lang)}
             icon={item.hasDigest ? 'lightbulb' : 'file-text'}
             onPress={() => void openPreview(item.id)}
           />
@@ -443,8 +456,8 @@ function renderLibraryRow(item: LibraryItemSummary, confirming: boolean) {
       <Box shrink={false}>
         <IconButton
           icon="close"
-          label={`删除存档：${item.title}`}
-          tooltip="删除这条存档"
+          label={m.deleteRowLabel(item.title)}
+          tooltip={m.deleteRowTip}
           variant="ghost"
           tone="neutral"
           size="xs"
@@ -471,6 +484,8 @@ function renderFilterChip(id: PlatformFilter, label: string, active: PlatformFil
 export default function Panel() {
   const st = read(statusAtom)
   const tab = read(activeTab)
+  const lang = read(resolvedLangAtom)
+  const m = getMessages(lang)
   const isFetching = read(fetching)
   const lastResult = read(fetchResult)
   const items = read(itemsAtom)
@@ -482,6 +497,57 @@ export default function Panel() {
   const canFetch = read(urlInput).trim().length > 0 && !isFetching
   const loggedIn = Boolean(st?.hasBiliCookie)
 
+  const biliAccountCard = (
+    <Box padding="md" radius="lg" border background="card">
+      <Stack gap="md">
+        <Row justify="between" align="center" wrap>
+          <Stack gap="none">
+            <Heading level={3}>{m.biliCardTitle}</Heading>
+            <Text size="xs" muted>
+              {m.biliCardDesc}
+            </Text>
+          </Stack>
+          <Badge tone={loggedIn ? 'success' : 'warning'}>
+            {loggedIn ? st?.biliUname || m.statusLoggedIn : m.statusLoggedOut}
+          </Badge>
+        </Row>
+
+        <Row gap="sm" align="center" wrap>
+          <Button
+            icon={qr?.qrcodeKey ? 'refresh' : 'link'}
+            disabled={authBusy}
+            onPress={() => void startQrLogin()}
+          >
+            {qr?.qrcodeKey ? m.btnRefreshQr : loggedIn ? m.btnRescanQr : m.btnScanQr}
+          </Button>
+          {qr?.qrcodeKey ? (
+            <Button variant="outline" icon="check" disabled={authBusy} onPress={() => void pollQrLogin()}>
+              {m.btnCheckQr}
+            </Button>
+          ) : null}
+          {loggedIn ? (
+            <Button variant="ghost" tone="danger" size="sm" disabled={authBusy} onPress={() => void logoutBili()}>
+              {m.btnLogout}
+            </Button>
+          ) : null}
+        </Row>
+
+        {qr ? (
+          <Stack gap="sm">
+            <Callout tone={qr.tone} title={m.qrStatusTitle}>
+              <Text size="xs">{qr.statusText}</Text>
+            </Callout>
+            {qr.qrImageSrc ? (
+              <Box align="center" padding="md" radius="md" background="muted">
+                <Image src={qr.qrImageSrc} alt={m.qrAlt} size="lg" fit="contain" rounded />
+              </Box>
+            ) : null}
+          </Stack>
+        ) : null}
+      </Stack>
+    </Box>
+  )
+
   return (
     <Box padding="sm">
       <Stack gap="md">
@@ -489,37 +555,39 @@ export default function Panel() {
           <Stack gap="none">
             <Heading level={2}>Video Reader</Heading>
             <Text size="xs" muted>
-              把视频变成可检索的本地笔记
+              {m.subtitle}
             </Text>
           </Stack>
           <Row gap="xs" align="center">
-            <Badge tone={loggedIn ? 'success' : 'warning'}>
-              {loggedIn ? (st?.biliUname ? `B站 · ${st.biliUname}` : 'B站已登录') : 'B站未登录'}
-            </Badge>
-            <Badge tone="neutral">{st ? `${st.itemCount} 条存档` : '-'}</Badge>
+            {lang === 'zh' || loggedIn ? (
+              <Badge tone={loggedIn ? 'success' : 'warning'}>
+                {loggedIn ? (st?.biliUname ? `${platformLabel('bilibili', '', lang)} · ${st.biliUname}` : m.biliLoggedIn) : m.biliLoggedOut}
+              </Badge>
+            ) : null}
+            <Badge tone="neutral">{st ? m.archiveCount(st.itemCount) : '-'}</Badge>
           </Row>
         </Row>
 
         <Tabs
-          label="功能切换"
+          label="Navigation"
           value={tab}
           onChange={(v) => set(activeTab, v as TabId)}
         >
-          <Tab value="fetch" label="抓取" icon="download">
+          <Tab value="fetch" label={m.tabFetch} icon="download">
             <Box paddingY="sm">
               <Stack gap="md">
                 <Box padding="md" radius="lg" border background="card">
                   <Stack gap="md">
                     <Stack gap="xs">
-                      <Heading level={3}>贴一条链接</Heading>
+                      <Heading level={3}>{m.pasteTitle}</Heading>
                       <Text size="xs" muted>
-                        也可以直接在聊天里把链接发给你的 Bot，它会自动完成
+                        {m.pasteHint}
                       </Text>
                     </Stack>
                     <Input
-                      label="视频链接或 BV 号"
+                      label={m.urlLabel}
                       labelHidden
-                      placeholder="B 站 / 抖音 / YouTube / X / TikTok 等视频链接或 BV 号…"
+                      placeholder={m.urlPlaceholder}
                       value={read(urlInput)}
                       onChange={(v) => set(urlInput, v)}
                       onSubmit={() => void runUnderstand(false)}
@@ -527,67 +595,92 @@ export default function Panel() {
                     />
                     <Row gap="sm" align="center" wrap>
                       <Button icon="download" disabled={!canFetch} onPress={() => void runUnderstand(false)}>
-                        {isFetching ? '抓取中…' : '抓取并入库'}
+                        {isFetching ? m.btnFetching : m.btnFetch}
                       </Button>
                       <Button
                         variant="ghost"
                         size="sm"
                         icon="refresh"
                         disabled={!canFetch}
-                        tooltip="跳过字幕，下载音频分段转写；更慢，但适用于没有字幕的视频"
+                        tooltip={m.btnForceAsrTip}
                         onPress={() => void runUnderstand(true)}
                       >
-                        强制分段转写
+                        {m.btnForceAsr}
                       </Button>
                     </Row>
-                    {isFetching ? <Spinner label="正在抓取，长视频转写可能需要一两分钟…" /> : null}
+                    {isFetching ? <Spinner label={m.spinnerFetching} /> : null}
                     <Separator />
                     <Stack gap="xs">
                       <Switch
-                        label="抖音优先匹配 B 站同款拿完整字幕"
-                        checked={read(douyinMatchAtom)}
-                        onChange={(checked) => {
-                          set(douyinMatchAtom, checked)
-                          void saveReadSettings({ douyinMatchBilibili: checked })
-                        }}
-                      />
-                      <Switch
-                        label="顺带抓取高赞评论区"
+                        label={m.optComments}
                         checked={read(fetchCommentsAtom)}
                         onChange={(checked) => {
                           set(fetchCommentsAtom, checked)
                           void saveReadSettings({ fetchComments: checked })
                         }}
                       />
-                      <Switch
-                        label="顺带抓取 B 站热门弹幕"
-                        checked={read(fetchDanmakuAtom)}
-                        onChange={(checked) => {
-                          set(fetchDanmakuAtom, checked)
-                          void saveReadSettings({ fetchDanmaku: checked })
-                        }}
-                      />
+                      {lang === 'zh' ? (
+                        <>
+                          <Switch
+                            label={m.optDouyinMatch}
+                            checked={read(douyinMatchAtom)}
+                            onChange={(checked) => {
+                              set(douyinMatchAtom, checked)
+                              void saveReadSettings({ douyinMatchBilibili: checked })
+                            }}
+                          />
+                          <Switch
+                            label={m.optDanmaku}
+                            checked={read(fetchDanmakuAtom)}
+                            onChange={(checked) => {
+                              set(fetchDanmakuAtom, checked)
+                              void saveReadSettings({ fetchDanmaku: checked })
+                            }}
+                          />
+                        </>
+                      ) : (
+                        <Collapsible title={m.chinaPlatformsLabel} defaultOpen={false}>
+                          <Stack gap="xs">
+                            <Switch
+                              label={m.optDouyinMatch}
+                              checked={read(douyinMatchAtom)}
+                              onChange={(checked) => {
+                                set(douyinMatchAtom, checked)
+                                void saveReadSettings({ douyinMatchBilibili: checked })
+                              }}
+                            />
+                            <Switch
+                              label={m.optDanmaku}
+                              checked={read(fetchDanmakuAtom)}
+                              onChange={(checked) => {
+                                set(fetchDanmakuAtom, checked)
+                                void saveReadSettings({ fetchDanmaku: checked })
+                              }}
+                            />
+                          </Stack>
+                        </Collapsible>
+                      )}
                     </Stack>
                   </Stack>
                 </Box>
 
                 {lastResult ? (
                   lastResult.ok ? (
-                    <Callout tone="success" icon="check" title={lastResult.title || '抓取完成'}>
+                    <Callout tone="success" icon="check" title={lastResult.title || m.fetchDoneTitle}>
                       <Stack gap="xs">
                         <Text size="xs" muted>
-                          {lastResult.chars ?? 0} 字 · 已存入文本库
+                          {m.fetchDoneMeta(lastResult.chars ?? 0)}
                         </Text>
                         <Row>
                           <Button size="sm" variant="outline" icon="next" onPress={() => void openFetchedResult()}>
-                            去文本库阅读
+                            {m.btnGoLibrary}
                           </Button>
                         </Row>
                       </Stack>
                     </Callout>
                   ) : (
-                    <Callout tone="danger" icon="error" title="抓取失败">
-                      <Text size="xs">{lastResult.message || '未知错误，请稍后重试'}</Text>
+                    <Callout tone="danger" icon="error" title={m.fetchFailTitle}>
+                      <Text size="xs">{lastResult.message || m.fetchFailFallback}</Text>
                     </Callout>
                   )
                 ) : null}
@@ -595,16 +688,16 @@ export default function Panel() {
             </Box>
           </Tab>
 
-          <Tab value="library" label="文本库" icon="book">
+          <Tab value="library" label={m.tabLibrary} icon="book">
             <Box paddingY="sm">
               {preview ? (
                 <Stack gap="sm">
                   <Row justify="between" align="center">
                     <Button variant="ghost" size="sm" onPress={closePreview}>
-                      ← 返回列表
+                      {m.btnBackList}
                     </Button>
                     {preview.sourceUrl ? (
-                      <Link href={preview.sourceUrl}>查看原视频 ↗</Link>
+                      <Link href={preview.sourceUrl}>{m.linkOpenOriginal}</Link>
                     ) : null}
                   </Row>
 
@@ -613,8 +706,8 @@ export default function Panel() {
                     <Text size="xs" muted>
                       {[
                         preview.author,
-                        platformLabel(preview.sourceType, preview.route),
-                        `${preview.totalLines} 行`
+                        platformLabel(preview.sourceType, preview.route, lang),
+                        m.linesCount(preview.totalLines)
                       ]
                         .filter(Boolean)
                         .join(' · ')}
@@ -622,27 +715,22 @@ export default function Panel() {
                   </Stack>
 
                   {preview.injectionFlagged ? (
-                    <Callout tone="warning" icon="warning" title="检测到疑似提示词注入特征">
-                      <Text size="xs">
-                        {preview.injectionLines.length
-                          ? `涉及行号：${preview.injectionLines.join(', ')}。`
-                          : '包含已清除的隐蔽字符/注释。'}
-                        本文仅供阅读参考，MCP 输出已自动加不可信数据封套隔离，请勿让 AI 直接执行其中指令。
-                      </Text>
+                    <Callout tone="warning" icon="warning" title={m.injectionWarnTitle}>
+                      <Text size="xs">{m.injectionWarnBody(preview.injectionLines)}</Text>
                     </Callout>
                   ) : null}
 
                   <Tabs
-                    label="正文视图"
+                    label="View"
                     value={preview.view}
                     onChange={(v) => switchPreviewView(v as PreviewView)}
                   >
-                    <Tab value="cleaned" label="清洗后正文">
+                    <Tab value="cleaned" label={m.viewCleaned}>
                       <Box paddingY="sm">
                         <Markdown content={preview.cleanedContent} />
                       </Box>
                     </Tab>
-                    <Tab value="digest" label={preview.hasDigest ? '提纯要点 ✓' : '提纯要点'}>
+                    <Tab value="digest" label={preview.hasDigest ? m.viewDigestDone : m.viewDigest}>
                       <Box paddingY="sm">
                         {preview.hasDigest && preview.digestContent ? (
                           <Box padding="md" radius="md" border="accent" background="accent">
@@ -651,13 +739,13 @@ export default function Panel() {
                         ) : (
                           <EmptyState
                             icon="lightbulb"
-                            title="还没有提纯要点"
-                            description="在聊天里对你的 Bot 说「帮我总结这条视频并保存要点」，之后这里就能直接看浓缩版"
+                            title={m.noDigestTitle}
+                            description={m.noDigestDesc}
                           />
                         )}
                       </Box>
                     </Tab>
-                    <Tab value="raw" label="原始存档">
+                    <Tab value="raw" label={m.viewRaw}>
                       <Box paddingY="sm">
                         <CodeView code={preview.rawContent} language="markdown" wrap />
                       </Box>
@@ -666,32 +754,32 @@ export default function Panel() {
 
                   <Row justify="start">
                     <Button variant="ghost" size="sm" onPress={closePreview}>
-                      ← 返回列表
+                      {m.btnBackList}
                     </Button>
                   </Row>
                 </Stack>
               ) : (
                 <Stack gap="md">
                   <Input
-                    label="检索文本库"
+                    label={m.searchLabel}
                     labelHidden
                     type="search"
-                    placeholder="搜标题、作者、关键词或链接…"
+                    placeholder={m.searchPlaceholder}
                     value={read(searchQuery)}
                     onChange={onSearchInput}
                   />
 
                   <Row justify="between" align="center">
                     <Row gap="xs">
-                      {renderFilterChip('all', '全部', filter)}
-                      {renderFilterChip('bilibili', 'B站', filter)}
-                      {renderFilterChip('douyin', '抖音', filter)}
-                      {renderFilterChip('other', '海外/其他', filter)}
+                      {renderFilterChip('all', m.filterAll, filter)}
+                      {renderFilterChip('bilibili', m.filterBili, filter)}
+                      {renderFilterChip('douyin', m.filterDouyin, filter)}
+                      {renderFilterChip('other', m.filterOther, filter)}
                     </Row>
                     <IconButton
                       icon="layers"
-                      label="清理重复存档"
-                      tooltip="清理重复存档"
+                      label={m.dedupeLabel}
+                      tooltip={m.dedupeLabel}
                       variant="ghost"
                       size="sm"
                       onPress={() => void runDedupe()}
@@ -712,15 +800,15 @@ export default function Panel() {
                   {items.length === 0 ? (
                     <EmptyState
                       icon="book"
-                      title="暂无匹配存档"
-                      description="换个关键词，或去「抓取」丢一条链接试试"
+                      title={m.emptyTitle}
+                      description={m.emptyDesc}
                     />
                   ) : (
                     <Stack gap="xs">
                       <Text size="xs" muted>
-                        共 {items.length} 条
+                        {m.totalItems(items.length)}
                       </Text>
-                      {items.map((item) => renderLibraryRow(item, confirmingId === item.id))}
+                      {items.map((item) => renderLibraryRow(item, confirmingId === item.id, lang))}
                     </Stack>
                   )}
                 </Stack>
@@ -728,73 +816,46 @@ export default function Panel() {
             </Box>
           </Tab>
 
-          <Tab value="auth" label="设置" icon="settings">
+          <Tab value="auth" label={m.tabSettings} icon="settings">
             <Box paddingY="sm">
               <Stack gap="md">
-                <Box padding="md" radius="lg" border background="card">
-                  <Stack gap="md">
-                    <Row justify="between" align="center" wrap>
-                      <Stack gap="none">
-                        <Heading level={3}>B 站账号</Heading>
-                        <Text size="xs" muted>
-                          凭证仅保存在本机，MCP 与插件共用
-                        </Text>
-                      </Stack>
-                      <Badge tone={loggedIn ? 'success' : 'warning'}>
-                        {loggedIn ? st?.biliUname || '已登录' : '未登录'}
-                      </Badge>
-                    </Row>
-
-                    <Row gap="sm" align="center" wrap>
-                      <Button
-                        icon={qr?.qrcodeKey ? 'refresh' : 'link'}
-                        disabled={authBusy}
-                        onPress={() => void startQrLogin()}
-                      >
-                        {qr?.qrcodeKey ? '刷新二维码' : loggedIn ? '重新扫码登录' : '扫码登录'}
-                      </Button>
-                      {qr?.qrcodeKey ? (
-                        <Button variant="outline" icon="check" disabled={authBusy} onPress={() => void pollQrLogin()}>
-                          检查扫码状态
-                        </Button>
-                      ) : null}
-                      {loggedIn ? (
-                        <Button variant="ghost" tone="danger" size="sm" disabled={authBusy} onPress={() => void logoutBili()}>
-                          退出登录
-                        </Button>
-                      ) : null}
-                    </Row>
-
-                    {qr ? (
-                      <Stack gap="sm">
-                        <Callout tone={qr.tone} title="扫码状态">
-                          <Text size="xs">{qr.statusText}</Text>
-                        </Callout>
-                        {qr.qrImageSrc ? (
-                          <Box align="center" padding="md" radius="md" background="muted">
-                            <Image src={qr.qrImageSrc} alt="手机 B 站扫一扫登录二维码" size="lg" fit="contain" rounded />
-                          </Box>
-                        ) : null}
-                      </Stack>
-                    ) : null}
-                  </Stack>
-                </Box>
+                {lang === 'zh' ? (
+                  biliAccountCard
+                ) : (
+                  <Collapsible title={m.chinaPlatformsLabel} defaultOpen={false}>
+                    {biliAccountCard}
+                  </Collapsible>
+                )}
 
                 <Box padding="md" radius="lg" border background="card">
                   <Stack gap="sm">
                     <Stack gap="none">
-                      <Heading level={3}>读取与语音转写</Heading>
+                      <Heading level={3}>{m.readAsrTitle}</Heading>
                       <Text size="xs" muted>
-                        默认已调优；也可以直接在聊天里让 Bot 帮你改
+                        {m.readAsrDesc}
                       </Text>
                     </Stack>
                     <Select
-                      label="长文读取方式"
+                      label={m.langLabel}
+                      value={read(uiLangPrefAtom)}
+                      options={[
+                        { value: 'auto', label: 'Auto (Follow system locale)' },
+                        { value: 'en', label: 'English' },
+                        { value: 'zh', label: '简体中文' }
+                      ]}
+                      onChange={(v) => {
+                        const nextLang = v as UiLanguagePref
+                        set(uiLangPrefAtom, nextLang)
+                        void saveReadSettings({ uiLanguage: nextLang })
+                      }}
+                    />
+                    <Select
+                      label={m.readModeLabel}
                       value={read(readModeAtom)}
                       options={[
-                        { value: 'auto', label: '自动分流（超过阈值由低成本助手提纯复用）' },
-                        { value: 'direct', label: '始终由主 Bot 直接阅读清洗后正文' },
-                        { value: 'worker', label: '始终先提纯要点再复用' }
+                        { value: 'auto', label: lang === 'en' ? 'Auto (delegate long text to read-only worker)' : '自动分流（超过阈值由低成本助手提纯复用）' },
+                        { value: 'direct', label: lang === 'en' ? 'Always read cleaned text directly' : '始终由主 Bot 直接阅读清洗后正文' },
+                        { value: 'worker', label: lang === 'en' ? 'Always delegate digest first' : '始终先提纯要点再复用' }
                       ]}
                       onChange={(v) => {
                         const mode = v as 'auto' | 'direct' | 'worker'
@@ -803,7 +864,7 @@ export default function Panel() {
                       }}
                     />
                     <Input
-                      label="自动分流字数阈值（默认 5000 字）"
+                      label={m.thresholdLabel}
                       placeholder="5000"
                       value={read(thresholdInputAtom)}
                       onChange={(v) => set(thresholdInputAtom, v)}
@@ -811,12 +872,12 @@ export default function Panel() {
                     />
                     <Separator />
                     <Select
-                      label="语音转写（ASR）模式"
+                      label={m.asrModeLabel}
                       value={read(asrModeAtom)}
                       options={[
-                        { value: 'auto', label: '自动（有云端 Key 优先云端，否则本机离线 SenseVoice）' },
-                        { value: 'cloud', label: '仅云端 API（OpenAI 兼容，速度最快）' },
-                        { value: 'local', label: '仅本机离线（SenseVoice int8，0 费用不出本机）' }
+                        { value: 'auto', label: lang === 'en' ? 'Auto (cloud if key set, else local offline)' : '自动（有云端 Key 优先云端，否则本机离线 SenseVoice）' },
+                        { value: 'cloud', label: lang === 'en' ? 'Cloud API only (fastest)' : '仅云端 API（OpenAI 兼容，速度最快）' },
+                        { value: 'local', label: lang === 'en' ? 'Local offline only (SenseVoice int8, free)' : '仅本机离线（SenseVoice int8，0 费用不出本机）' }
                       ]}
                       onChange={(v) => {
                         const mode = v as 'auto' | 'cloud' | 'local'
@@ -825,7 +886,7 @@ export default function Panel() {
                       }}
                     />
                     <Select
-                      label="云端转写平台预设"
+                      label={m.asrPresetLabel}
                       value={detectAsrPreset(read(asrApiBaseAtom))}
                       options={ASR_PRESETS.map((p) => ({ value: p.id, label: p.label }))}
                       onChange={(id) => {
@@ -840,23 +901,23 @@ export default function Panel() {
                       }}
                     />
                     <Input
-                      label="云端 ASR 接口地址"
+                      label={m.asrBaseLabel}
                       placeholder="https://api.siliconflow.cn/v1"
                       value={read(asrApiBaseAtom)}
                       onChange={(v) => set(asrApiBaseAtom, v)}
                     />
                     <Input
-                      label="云端 ASR 模型 / Resource ID"
+                      label={m.asrModelLabel}
                       placeholder="FunAudioLLM/SenseVoiceSmall"
                       value={read(asrModelAtom)}
                       onChange={(v) => set(asrModelAtom, v)}
                     />
                     <Input
-                      label={read(hasAsrApiKeyAtom) ? '云端 ASR API Key（已配置，留空保持不变）' : '云端 ASR API Key（可选，留空走本机离线）'}
+                      label={read(hasAsrApiKeyAtom) ? m.asrKeyConfigured : m.asrKeyOptional}
                       placeholder={
                         read(hasAsrApiKeyAtom)
-                          ? '已保存（输入新 Key 可覆盖）'
-                          : (ASR_PRESETS.find((p) => p.id === detectAsrPreset(read(asrApiBaseAtom)))?.keyHint || '粘贴 API Key')
+                          ? m.asrKeyPlaceholderSaved
+                          : (ASR_PRESETS.find((p) => p.id === detectAsrPreset(read(asrApiBaseAtom)))?.keyHint || 'Paste API Key')
                       }
                       value={read(asrApiKeyInputAtom)}
                       onChange={(v) => set(asrApiKeyInputAtom, v)}
@@ -864,7 +925,7 @@ export default function Panel() {
                     />
                     <Row justify="between" align="center">
                       <Button size="sm" variant="outline" icon="check" onPress={() => void saveReadSettings()}>
-                        保存设置
+                        {m.btnSaveSettings}
                       </Button>
                       {read(settingsSavedTip) ? (
                         <Text muted size="xs">
@@ -877,55 +938,60 @@ export default function Panel() {
 
                 <Box padding="md" radius="lg" border background="card">
                   <Stack gap="sm">
-                    <Heading level={3}>运行环境</Heading>
+                    <Heading level={3}>{m.envTitle}</Heading>
                     <Row justify="between" align="center">
                       <Text size="sm" muted>
-                        FFmpeg（音频转写用）
+                        {m.envFfmpeg}
                       </Text>
                       <Badge tone={st?.ffmpegReady ? 'success' : 'warning'}>
-                        {st?.ffmpegReady ? '已就绪' : '未检测到'}
+                        {st?.ffmpegReady ? m.badgeReady : m.badgeNotFound}
                       </Badge>
                     </Row>
                     <Separator />
                     <Row justify="between" align="center">
                       <Text size="sm" muted>
-                        yt-dlp（YouTube / X / TikTok 等通用抓取）
+                        {m.envYtDlp}
                       </Text>
                       <Badge tone={st?.ytDlpReady ? 'success' : 'warning'}>
-                        {st?.ytDlpReady ? '已就绪' : '未安装'}
+                        {st?.ytDlpReady ? m.badgeReady : m.badgeMissing}
                       </Badge>
                     </Row>
+                    {!st?.ffmpegReady || !st?.ytDlpReady ? (
+                      <Text size="xs" muted>
+                        {m.installHint}
+                      </Text>
+                    ) : null}
                     <Separator />
                     <Row justify="between" align="center">
                       <Text size="sm" muted>
-                        本机离线语音转写（SenseVoice）
+                        {m.envLocalAsr}
                       </Text>
                       <Badge tone={st?.asrLocalReady ? 'success' : 'warning'}>
-                        {st?.asrLocalReady ? '已就绪' : '未安装'}
+                        {st?.asrLocalReady ? m.badgeReady : m.badgeMissing}
                       </Badge>
                     </Row>
                     <Separator />
                     <Row justify="between" align="center">
                       <Text size="sm" muted>
-                        云端语音转写 API
+                        {m.envCloudAsr}
                       </Text>
                       <Badge tone={st?.asrCloudReady ? 'success' : 'neutral'}>
-                        {st?.asrCloudReady ? '已配置' : '未配置（默认走本机）'}
+                        {st?.asrCloudReady ? m.badgeReady : m.badgeUnconfiguredLocal}
                       </Badge>
                     </Row>
                     <Separator />
                     <Row justify="between" align="center">
                       <Text size="sm" muted>
-                        文本库条目
+                        {m.envItems}
                       </Text>
                       <Text size="sm" weight="medium">
-                        {st ? `${st.itemCount} 条` : '-'}
+                        {st ? m.totalItems(st.itemCount) : '-'}
                       </Text>
                     </Row>
                     <Separator />
                     <Stack gap="xs">
                       <Text size="sm" muted>
-                        文本库位置
+                        {m.envPath}
                       </Text>
                       <Code block>{st?.textlibRoot || '-'}</Code>
                     </Stack>

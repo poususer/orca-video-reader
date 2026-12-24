@@ -1,12 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  assertSafePublicHttpUrl,
   detectGenericPlatform,
   extractHttpUrl,
   isBiliOrDouyinSource,
   parseSubtitleToTimestamped,
   pickSubtitleLang,
 } from "../src/runtime/ytdlp.js";
+
+test("assertSafePublicHttpUrl blocks localhost, private IPs, and non-http schemes", async () => {
+  await assert.rejects(() => assertSafePublicHttpUrl("http://127.0.0.1:8080/a"), /SSRF|内网|私有/);
+  await assert.rejects(() => assertSafePublicHttpUrl("http://localhost:3000/v"), /SSRF|内网|本地/);
+  await assert.rejects(() => assertSafePublicHttpUrl("http://169.254.169.254/latest/meta-data"), /SSRF|内网|私有/);
+  await assert.rejects(() => assertSafePublicHttpUrl("file:///etc/passwd"), /http/);
+});
 
 test("detectGenericPlatform identifies YouTube, X, TikTok, and generic sites", () => {
   assert.equal(detectGenericPlatform("https://www.youtube.com/watch?v=dQw4w9WgXcQ"), "youtube");

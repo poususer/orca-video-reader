@@ -3,6 +3,7 @@ import path from "node:path";
 import { UNTRUSTED_BANNER, sanitizeUntrusted } from "../core/guard.js";
 
 export const DEFAULT_SETTINGS = {
+  uiLanguage: "auto", // "auto" | "zh" | "en"
   readMode: "auto", // "auto" | "direct" | "worker"
   workerThresholdChars: 5000,
   douyinMatchBilibili: true,
@@ -24,6 +25,7 @@ export function loadUserSettings(dataRoot) {
     const p = settingsFilePath(dataRoot);
     if (!fs.existsSync(p)) return { ...DEFAULT_SETTINGS };
     const raw = JSON.parse(fs.readFileSync(p, "utf8"));
+    const uiLanguage = ["auto", "zh", "en"].includes(raw?.uiLanguage) ? raw.uiLanguage : DEFAULT_SETTINGS.uiLanguage;
     const readMode = ["auto", "direct", "worker"].includes(raw?.readMode) ? raw.readMode : DEFAULT_SETTINGS.readMode;
     const n = Number(raw?.workerThresholdChars);
     const workerThresholdChars = Number.isFinite(n) && n >= 500 && n <= 100000 ? Math.round(n) : DEFAULT_SETTINGS.workerThresholdChars;
@@ -37,7 +39,7 @@ export function loadUserSettings(dataRoot) {
     const asrApiBase = typeof raw?.asrApiBase === "string" && raw.asrApiBase.trim() ? raw.asrApiBase.trim() : DEFAULT_SETTINGS.asrApiBase;
     const asrApiKey = typeof raw?.asrApiKey === "string" ? raw.asrApiKey.trim() : "";
     const asrModel = typeof raw?.asrModel === "string" && raw.asrModel.trim() ? raw.asrModel.trim() : DEFAULT_SETTINGS.asrModel;
-    return { readMode, workerThresholdChars, douyinMatchBilibili, fetchComments, fetchDanmaku, asrMode, asrProvider, asrApiBase, asrApiKey, asrModel };
+    return { uiLanguage, readMode, workerThresholdChars, douyinMatchBilibili, fetchComments, fetchDanmaku, asrMode, asrProvider, asrApiBase, asrApiKey, asrModel };
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
@@ -46,6 +48,9 @@ export function loadUserSettings(dataRoot) {
 export function saveUserSettings(dataRoot, patch = {}) {
   const current = loadUserSettings(dataRoot);
   const next = { ...current };
+  if (patch.uiLanguage && ["auto", "zh", "en"].includes(patch.uiLanguage)) {
+    next.uiLanguage = patch.uiLanguage;
+  }
   if (patch.readMode && ["auto", "direct", "worker"].includes(patch.readMode)) {
     next.readMode = patch.readMode;
   }
@@ -88,6 +93,7 @@ export function saveUserSettings(dataRoot, patch = {}) {
 export function toPublicSettings(settings) {
   const s = settings || DEFAULT_SETTINGS;
   return {
+    uiLanguage: s.uiLanguage || "auto",
     readMode: s.readMode,
     workerThresholdChars: s.workerThresholdChars,
     douyinMatchBilibili: s.douyinMatchBilibili,

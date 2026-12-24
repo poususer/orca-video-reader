@@ -1,8 +1,10 @@
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
+import { assertPublicUrl, isPrivateIp } from "../core/net.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -10,6 +12,10 @@ export function detectYtDlp(explicitPath = "") {
   const candidates = [
     explicitPath,
     process.env.YTDLP_PATH || "",
+    "/opt/homebrew/bin/yt-dlp",
+    "/usr/local/bin/yt-dlp",
+    "/usr/bin/yt-dlp",
+    path.join(os.homedir(), ".local", "bin", "yt-dlp"),
     path.join(os.homedir(), "AppData", "Local", "Programs", "Python", "Python313", "Scripts", "yt-dlp.exe"),
     path.join(os.homedir(), "AppData", "Local", "Programs", "Python", "Python312", "Scripts", "yt-dlp.exe"),
     path.join(os.homedir(), "AppData", "Local", "Programs", "Python", "Python311", "Scripts", "yt-dlp.exe"),
@@ -165,11 +171,43 @@ export function pickSubtitleLang(info) {
   return null;
 }
 
+export async function assertSafePublicHttpUrl(rawUrl) {
+  let u;
+  try {
+    u = new URL(rawUrl);
+  } catch {
+    throw new Error("无效的视频链接：URL 格式错误");
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") {
+    throw new Error("无效的视频链接：仅支持 http/https 网络地址");
+  }
+  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (
+    !host ||
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    host === "metadata.google.internal"
+  ) {
+    throw new Error(`为防止内网 SSRF，已拒绝访问本地或内网地址：${host}`);
+  }
+  if (net.isIP(host) && isPrivateIp(host)) {
+    throw new Error(`为防止内网 SSRF，已拒绝访问私有 IP 地址：${host}`);
+  }
+  const hasProxy = Boolean(process.env.HTTPS_PROXY || process.env.HTTP_PROXY || process.env.https_proxy || process.env.http_proxy);
+  if (!hasProxy) {
+    await assertPublicUrl(u.toString());
+  }
+  return u.toString();
+}
+
 export async function fetchViaYtDlp(rawSource, opts = {}) {
   const url = extractHttpUrl(rawSource);
   if (!url || !/^https?:\/\//i.test(url)) {
     throw new Error("无效的视频链接：仅支持 http/https 网络地址");
   }
+  await assertSafePublicHttpUrl(url);
   const ytDlpBin = detectYtDlp(opts.ytDlpPath || "");
   if (!ytDlpBin) {
     throw new Error("未检测到 yt-dlp（请安装 yt-dlp 或设置 YTDLP_PATH 以支持 YouTube/X/TikTok 等全球平台）");
@@ -191,7 +229,14 @@ export async function fetchViaYtDlp(rawSource, opts = {}) {
   );
   const info = JSON.parse(String(jsonOut || "{}").trim());
   const rawWebpageUrl = String(info.webpage_url || "").trim();
-  const canonicalUrl = /^https?:\/\//i.test(rawWebpageUrl) ? rawWebpageUrl : url;
+  let canonicalUrl = url;
+  if (/^https?:\/\//i.test(rawWebpageUrl)) {
+    try {
+      canonicalUrl = await assertSafePublicHttpUrl(rawWebpageUrl);
+    } catch {
+      canonicalUrl = url;
+    }
+  }
   const platform = detectGenericPlatform(canonicalUrl);
   const title = String(info.title || info.fulltitle || url).trim().slice(0, 140);
   const author = String(info.uploader || info.channel || info.creator || "").trim().slice(0, 80);

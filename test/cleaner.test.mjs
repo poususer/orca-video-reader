@@ -80,6 +80,7 @@ test("settings persistence, digest reuse, and read strategy follow custom thresh
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vu-cleaner-test-"));
   try {
     assert.deepEqual(loadUserSettings(tmpDir), {
+      uiLanguage: "auto",
       readMode: "auto",
       workerThresholdChars: 5000,
       douyinMatchBilibili: true,

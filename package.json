@@ -1,7 +1,7 @@
 {
   "name": "video-understand-mcp",
-  "version": "0.1.0",
-  "description": "Standalone zero-dependency video understanding (Bilibili WBI subtitle, Douyin, chunked ASR) & semantic textlib MCP server for Orca, Codex, and Claude Code.",
+  "version": "0.2.0",
+  "description": "Video Reader for Orca & MCP: read YouTube, X, TikTok, Bilibili, Douyin & 1000+ video sites into a searchable local note library with dual-mode ASR and prompt-injection defense.",
   "type": "module",
   "license": "LicenseRef-MITNC-1.0",
   "engines": {

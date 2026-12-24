@@ -2,21 +2,21 @@
   "manifestVersion": 2,
   "id": "video-reader",
   "name": "Video Reader",
-  "version": "0.1.0",
-  "description": "Standalone Bilibili/Douyin video transcript reader, semantic text library, and Bilibili QR login panel for Orca.",
+  "version": "0.2.0",
+  "description": "Read YouTube, X, TikTok, Bilibili, Douyin & 1000+ video sites into a searchable local note library with dual-mode ASR and prompt-injection defense.",
   "engines": {
     "orca": ">=1.4.246"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,
-  "main": "src/worker.ts",
+  "main": "orca-plugin/src/worker.ts",
   "contributes": {
     "panels": [
       {
         "id": "video-reader",
         "title": "Video Reader",
         "icon": "blocks",
-        "entry": "src/panel.tsx",
+        "entry": "orca-plugin/src/panel.tsx",
         "ui": "components"
       }
     ]

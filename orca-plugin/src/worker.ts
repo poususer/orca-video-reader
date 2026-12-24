@@ -9,7 +9,7 @@ import { sanitizeUntrusted, scanInjection } from '../../src/core/guard.js'
 import type { LibraryItemSummary, StatusOutput } from './protocol'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
-const PLUGIN_ROOT = path.resolve(__dirname, '..')
+const PLUGIN_ROOT = path.resolve(__dirname, '..', '..')
 const ASSETS_DIR = path.join(PLUGIN_ROOT, 'assets')
 
 function cleanupOldQrImages() {
