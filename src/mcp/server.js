@@ -279,7 +279,8 @@ async function handleToolCall(name, args = {}) {
         contentText = String(found.text || "");
       }
       const { text: sanitized, strippedHidden } = sanitizeUntrusted(contentText);
-      const hint = scanInjection(sanitized, { strippedHidden });
+      const safeTitle = neutralizeInline(found.entry.title || found.entry.id, 140);
+      const hint = scanInjection(`${safeTitle}\n${sanitized}`, { strippedHidden });
       const lines = sanitized.split("\n");
       const start = Math.max(1, Number(args.startLine) || 1);
       const end = Math.min(lines.length, Number(args.endLine) || start + 119);
@@ -287,17 +288,17 @@ async function handleToolCall(name, args = {}) {
         .slice(start - 1, end)
         .map((l, idx) => `${start + idx}: ${l}`)
         .join("\n");
-      const wrapped = wrapUntrusted(slice, {
+      const fencedBody = `Title: ${safeTitle}\n\n${slice}`;
+      const wrapped = wrapUntrusted(fencedBody, {
         id: found.entry.id,
         view,
         hint,
       });
-      const safeTitle = neutralizeInline(found.entry.title || found.entry.id, 140);
       const hintLine = hint.flagged
         ? `InjectionHint: flagged (lines: ${hint.lines.join(",") || "hidden-payload"})`
         : "InjectionHint: none";
       return textResult(
-        `# ${safeTitle} (${found.entry.id}) [${view}]\nPath: ${activePath}\nLines: ${start}-${end} / ${lines.length}\n${hintLine}\n\n${wrapped}`,
+        `# ${found.entry.id} [${view}]\nPath: ${activePath}\nLines: ${start}-${end} / ${lines.length}\n${hintLine}\n\n${wrapped}`,
         false,
         { trust: "untrusted", injectionHint: hint }
       );

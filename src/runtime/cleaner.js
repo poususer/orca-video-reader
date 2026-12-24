@@ -266,6 +266,24 @@ export function cleanTranscriptMarkdown(rawMarkdown, sourceType = "", opts = {})
     lines = stripLegacyDouyinWebNoise(lines);
   }
 
+  // Isolate inline Douyin/webpage hot comments ("### 精选热评" / "热评：") when comments are excluded by opts.include
+  if (hasIncludeFilter && !includeSet.has("comments")) {
+    const filtered = [];
+    let skippingInlineComments = false;
+    for (const line of lines) {
+      const t = line.trim();
+      if (t === "### 精选热评" || t === "热评：" || t === "热评:" || t === "全部评论") {
+        skippingInlineComments = true;
+        continue;
+      }
+      if (skippingInlineComments && (/^#{2,3}\s+/.test(t) && t !== "### 精选热评")) {
+        skippingInlineComments = false;
+      }
+      if (!skippingInlineComments) filtered.push(line);
+    }
+    lines = filtered;
+  }
+
   // Merge fragmented timestamped subtitle lines ("[00:02] 大家好") into readable ~35s / ~220-char paragraphs
   const out = [];
   let paraStartTs = null;
