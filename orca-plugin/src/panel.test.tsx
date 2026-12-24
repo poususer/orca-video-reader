@@ -289,6 +289,8 @@ test('settings tab: supports one-click MCP bot registration, disconnect, and on-
   assert.equal(homeView.valueOf(botSwitch), false)
   await homeView.toggle(botSwitch)
   assert.equal(registeredBot, '梅丽')
+  // Once >=1 bot is connected, MCP card collapses to a summary row on Home; open it to disconnect
+  await homeView.toggle({ type: 'Collapsible', label: /MCP 接入 · 已接入 1 个 Bot/ })
   assert.equal(homeView.valueOf(botSwitch), true)
   await homeView.toggle(botSwitch)
   assert.equal(unregisteredBot, '梅丽')
@@ -376,7 +378,7 @@ test('reader model selector: fetches models on demand and renders Select with ze
       }
     }
   })
-  const view = await mount(panel, { host, persisted: { plugin: { tab: 'fetch' } } })
+  const view = await mount(panel, { host, persisted: { plugin: { tab: 'auth' } } })
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.warnings, [])
   await view.press({ type: 'Button', text: '获取模型列表' })
@@ -448,7 +450,7 @@ test('home safety notice and settings ASR model Select fetch cleanly with zero w
   await settingsView.unmount()
 })
 
-test('library: dynamic platform filter shows only present platforms and collapses >3 into overflow Select', async () => {
+test('library: dynamic platform filter shows only present platforms and collapses >3 into compact overflow IconButton', async () => {
   const globalItems = [
     { id: 'g1', title: 'YT Talk 1', author: 'A', sourceType: 'youtube', sourceUrl: 'https://youtu.be/1', route: 'subtitle', wordCount: 500, ingestedAt: '2026-12-24T00:00:00Z', path: 'g1.md', hasDigest: false },
     { id: 'g2', title: 'X Thread', author: 'B', sourceType: 'x', sourceUrl: 'https://x.com/u/status/1', route: 'asr', wordCount: 300, ingestedAt: '2026-12-24T00:00:00Z', path: 'g2.md', hasDigest: false }
@@ -488,7 +490,7 @@ test('library: dynamic platform filter shows only present platforms and collapse
   assert.ok(globalView.find({ type: 'Button', text: 'X' }))
   assert.equal(globalView.find({ type: 'Button', text: 'Bilibili' }), null)
   assert.equal(globalView.find({ type: 'Button', text: 'Douyin' }), null)
-  assert.equal(globalView.find({ type: 'Select', label: 'More platforms' }), null)
+  assert.equal(globalView.find({ type: 'IconButton', label: /more platform/i }), null)
   assert.deepEqual(globalView.errors, [])
   assert.deepEqual(globalView.warnings, [])
   await globalView.unmount()
@@ -550,20 +552,22 @@ test('library: dynamic platform filter shows only present platforms and collapse
     }
   })
   const manyView = await mount(panel, { host: manyHost, persisted: { plugin: { tab: 'library' } } })
-  // When >3 platforms exist, top 2 by count show as chips (B站, YouTube) so the bar stays single-line,
-  // and the remaining 3 (抖音, X, TikTok) collapse into the overflow Select dropdown.
+  // Top 3 by count show as chips: B站 (3), YouTube (2), 抖音 (2); overflow collapses into a compact IconButton
   assert.ok(manyView.find({ type: 'Button', text: '全部' }))
   assert.ok(manyView.find({ type: 'Button', text: 'B站' }))
   assert.ok(manyView.find({ type: 'Button', text: 'YouTube' }))
-  assert.equal(manyView.find({ type: 'Button', text: '抖音' }), null)
+  assert.ok(manyView.find({ type: 'Button', text: '抖音' }))
   assert.equal(manyView.find({ type: 'Button', text: 'X' }), null)
   assert.equal(manyView.find({ type: 'Button', text: 'TikTok' }), null)
-  const moreSelect = manyView.find({ type: 'Select', label: '更多平台' })
-  assert.ok(moreSelect)
-  await manyView.select(moreSelect, 'tiktok')
+  await manyView.press({ type: 'IconButton', label: '展开其余 2 个平台' })
+  assert.ok(manyView.find({ type: 'Button', text: 'X' }))
+  assert.ok(manyView.find({ type: 'Button', text: 'TikTok' }))
+  await manyView.press({ type: 'Button', text: 'TikTok' })
   assert.ok(manyView.find({ type: 'ListItem', label: 'TikTok Clip' }))
   assert.equal(manyView.find({ type: 'ListItem', label: 'B站视频1' }), null)
   assert.equal(manyView.find({ type: 'ListItem', label: 'X Clip' }), null)
+  await manyView.press({ type: 'IconButton', label: '收起更多平台' })
+  assert.equal(manyView.find({ type: 'Button', text: 'TikTok' }), null)
 
   // Return to all and open detail to check isolation hint in cleaned view
   await manyView.press({ type: 'Button', text: '全部' })
@@ -572,4 +576,13 @@ test('library: dynamic platform filter shows only present platforms and collapse
   assert.deepEqual(manyView.errors, [])
   assert.deepEqual(manyView.warnings, [])
   await manyView.unmount()
+})
+
+test('i18n: zh and en dictionaries stay key-aligned and en uses English China Platforms label', async () => {
+  const { getMessages } = await import('./i18n.ts')
+  const zh = getMessages('zh')
+  const en = getMessages('en')
+  assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort())
+  assert.equal(zh.chinaPlatformsLabel, '中国平台设置')
+  assert.equal(en.chinaPlatformsLabel, 'China Platforms')
 })
