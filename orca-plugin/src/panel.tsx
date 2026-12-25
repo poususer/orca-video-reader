@@ -982,7 +982,11 @@ export default function Panel() {
                   ) : null}
                   <Tabs label="View" value={preview.view} onChange={(v) => switchPreviewView(v as PreviewView)}>
                     <Tab value="raw" label={m.viewRaw}>
-                      <Box paddingY="sm"><CodeView code={preview.rawContent} language="markdown" wrap /></Box>
+                      <Box paddingY="sm">
+                        <Box padding="md" radius="md" border background="card" maxHeight={460} scroll="y">
+                          <CodeView code={preview.rawContent} language="markdown" wrap />
+                        </Box>
+                      </Box>
                     </Tab>
                     <Tab value="cleaned" label={m.viewCleaned}>
                       <Box paddingY="sm">
@@ -998,13 +1002,13 @@ export default function Panel() {
                     </Tab>
                     <Tab value="digest" label={preview.hasDigest ? m.viewDigestDone : m.viewDigest}>
                       <Box paddingY="sm">
-                        <Stack gap="sm">
+                        <Stack gap="xs">
                           {f.readerMode !== 'off' ? (
-                            <Row justify="between" align="center">
+                            <Row justify="between" align="center" gap="xs">
                               <Button
                                 size="sm"
                                 variant={preview.hasDigest ? 'ghost' : 'outline'}
-                                icon="sparkles"
+                                icon="lightbulb"
                                 disabled={read(distillingAtom)}
                                 onPress={() => void runDistillCurrent()}
                               >
@@ -1018,13 +1022,13 @@ export default function Panel() {
                               <Text size="xs">{read(distillTipAtom)?.text}</Text>
                             </Callout>
                           ) : null}
-                          {preview.hasDigest && preview.digestContent ? (
-                            <Box padding="md" radius="md" border="accent" background="accent" maxHeight={460} scroll="y">
+                          <Box padding="md" radius="md" border background="card" maxHeight={460} scroll="y">
+                            {preview.hasDigest && preview.digestContent ? (
                               <Markdown content={preview.digestContent} />
-                            </Box>
-                          ) : (
-                            <EmptyState icon="lightbulb" title={m.noDigestTitle} description={m.noDigestDesc} />
-                          )}
+                            ) : (
+                              <EmptyState icon="lightbulb" title={m.noDigestTitle} description={m.noDigestDesc} />
+                            )}
+                          </Box>
                         </Stack>
                       </Box>
                     </Tab>
