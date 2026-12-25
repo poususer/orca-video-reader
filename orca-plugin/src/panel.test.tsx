@@ -711,3 +711,116 @@ test('digest tab: prompt editor lives inline and distill status tip clears when 
   assert.deepEqual(view.warnings, [])
   await view.unmount()
 })
+
+test('library tab: shows loading state before library.list resolves instead of flashing empty state, and decouples list from slow status.get', async () => {
+  // 1. Before library.list resolves (initial mount of panel component before setup fetches):
+  //    MUST show loading indicator + skeleton and MUST NOT flash "暂无匹配存档"
+  const initialHost = mockHost({})
+  const loadingView = await mount(panel.default, { host: initialHost, locale: 'zh-CN', persisted: { plugin: { tab: 'library' } } })
+  assert.ok(loadingView.find({ type: 'Spinner', label: /加载文本库/ }))
+  assert.ok(loadingView.find({ type: 'Skeleton' }))
+  assert.equal(loadingView.find({ type: 'EmptyState', label: '暂无匹配存档' }), null)
+  assert.deepEqual(loadingView.errors, [])
+  assert.deepEqual(loadingView.warnings, [])
+  await loadingView.unmount()
+
+  // 2. When library.list resolves faster than status.get, items render cleanly without errors
+  let listResolvedAt = 0
+  let statusResolvedAt = 0
+  const host = mockHost({
+    requests: {
+      'status.get': async () => {
+        await new Promise((r) => setTimeout(r, 40))
+        statusResolvedAt = Date.now()
+        return {
+          hasBiliCookie: false,
+          biliUname: '',
+          biliMid: '',
+          ffmpegReady: true,
+          ytDlpReady: true,
+          asrLocalReady: true,
+          asrCloudReady: false,
+          textlibRoot: '/tmp/tl',
+          itemCount: 1,
+          bridgeFallbackUrl: '',
+          settings: {
+            uiLanguage: 'zh',
+            readMode: 'auto',
+            workerThresholdChars: 5000,
+            douyinMatchBilibili: true,
+            fetchComments: false,
+            fetchDanmaku: false,
+            asrMode: 'auto',
+            asrApiBase: 'https://api.siliconflow.cn/v1',
+            asrModel: 'FunAudioLLM/SenseVoiceSmall',
+            hasAsrApiKey: false
+          }
+        }
+      },
+      'library.list': async () => {
+        listResolvedAt = Date.now()
+        return {
+          items: [
+            {
+              id: 'fast-1',
+              title: '秒出列表测试',
+              author: 'UP',
+              sourceType: 'bilibili',
+              sourceUrl: 'https://www.bilibili.com/video/BV1fast',
+              route: 'subtitle',
+              wordCount: 800,
+              ingestedAt: '2026-12-25T00:00:00Z',
+              path: 'fast-1.md',
+              hasDigest: false
+            }
+          ]
+        }
+      }
+    }
+  })
+
+  const view = await mount(panel, { host, locale: 'zh-CN', persisted: { plugin: { tab: 'library' } } })
+  assert.ok(listResolvedAt > 0 && statusResolvedAt >= listResolvedAt)
+  assert.equal(view.find({ type: 'Spinner', label: /加载文本库/ }), null)
+  assert.ok(view.find({ type: 'ListItem', label: '秒出列表测试' }))
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  await view.unmount()
+
+  // 3. When library.list resolves with 0 items, empty state is shown (and loading indicator disappears)
+  const emptyHost = mockHost({
+    requests: {
+      'status.get': () => ({
+        hasBiliCookie: false,
+        biliUname: '',
+        biliMid: '',
+        ffmpegReady: true,
+        ytDlpReady: true,
+        asrLocalReady: true,
+        asrCloudReady: false,
+        textlibRoot: '/tmp/tl',
+        itemCount: 0,
+        bridgeFallbackUrl: '',
+        settings: {
+          uiLanguage: 'zh',
+          readMode: 'auto',
+          workerThresholdChars: 5000,
+          douyinMatchBilibili: true,
+          fetchComments: false,
+          fetchDanmaku: false,
+          asrMode: 'auto',
+          asrApiBase: 'https://api.siliconflow.cn/v1',
+          asrModel: 'FunAudioLLM/SenseVoiceSmall',
+          hasAsrApiKey: false
+        }
+      }),
+      'library.list': () => ({ items: [] })
+    }
+  })
+  const emptyView = await mount(panel, { host: emptyHost, locale: 'zh-CN', persisted: { plugin: { tab: 'library' } } })
+  assert.equal(emptyView.find({ type: 'Spinner', label: /加载文本库/ }), null)
+  assert.ok(emptyView.find({ type: 'EmptyState', label: '暂无匹配存档' }))
+  assert.deepEqual(emptyView.errors, [])
+  assert.deepEqual(emptyView.warnings, [])
+  await emptyView.unmount()
+})

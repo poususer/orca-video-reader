@@ -24,6 +24,7 @@ import {
   Select,
   Separator,
   set,
+  Skeleton,
   Spinner,
   Stack,
   Switch,
@@ -148,6 +149,7 @@ const platformFilter = atom<PlatformFilter>('all')
 const morePlatformsOpenAtom = atom(false)
 const visibleLimitAtom = atom(PAGE_SIZE)
 const allItemsAtom = atom<LibraryItemSummary[]>([])
+const libraryLoadedAtom = atom(false)
 
 /** Pre-lowercased search index computed once when items change (zero allocations per keystroke). */
 const indexedItemsAtom = derived(() =>
@@ -249,26 +251,31 @@ let refreshInFlight: Promise<void> | null = null
 let refreshQueued = false
 
 async function runRefreshOnce(): Promise<void> {
-  const [st, lib] = await Promise.all([
-    plugin.request('status.get'),
-    plugin.request('library.list', { limit: 500 })
-  ])
-  set(statusAtom, st)
-  set(allItemsAtom, lib.items)
-  const activePlatform = read(platformFilter)
-  const present = new Set(lib.items.map((item) => normalizeSourceType(item.sourceType)))
-  if (activePlatform !== 'all' && !present.has(activePlatform)) set(platformFilter, 'all')
-  if (present.size <= MAX_VISIBLE_PLATFORM_CHIPS && read(morePlatformsOpenAtom)) set(morePlatformsOpenAtom, false)
-
-  if (st?.asrInstallState) {
-    const m = getMessages(resolveUiLang((st.settings?.uiLanguage as UiLanguagePref) || 'auto'))
-    set(asrInstallingAtom, st.asrInstallState.status === 'running')
-    if (st.asrInstallState.status === 'done') set(asrInstallTipAtom, { ok: true, text: m.tipAsrInstallDone })
-    else if (st.asrInstallState.status === 'error') {
-      set(asrInstallTipAtom, { ok: false, text: st.asrInstallState.message || m.tipAsrInstallFail })
+  const statusReq = plugin.request('status.get').then((st) => {
+    set(statusAtom, st)
+    if (st?.asrInstallState) {
+      const m = getMessages(resolveUiLang((st.settings?.uiLanguage as UiLanguagePref) || 'auto'))
+      set(asrInstallingAtom, st.asrInstallState.status === 'running')
+      if (st.asrInstallState.status === 'done') set(asrInstallTipAtom, { ok: true, text: m.tipAsrInstallDone })
+      else if (st.asrInstallState.status === 'error') {
+        set(asrInstallTipAtom, { ok: false, text: st.asrInstallState.message || m.tipAsrInstallFail })
+      }
     }
-  }
-  if (st?.settings) applySettings(st.settings)
+    if (st?.settings) applySettings(st.settings)
+  })
+  const libReq = plugin
+    .request('library.list', { limit: 500 })
+    .then((lib) => {
+      set(allItemsAtom, lib.items)
+      const activePlatform = read(platformFilter)
+      const present = new Set(lib.items.map((item) => normalizeSourceType(item.sourceType)))
+      if (activePlatform !== 'all' && !present.has(activePlatform)) set(platformFilter, 'all')
+      if (present.size <= MAX_VISIBLE_PLATFORM_CHIPS && read(morePlatformsOpenAtom)) set(morePlatformsOpenAtom, false)
+    })
+    .finally(() => {
+      set(libraryLoadedAtom, true)
+    })
+  await Promise.allSettled([statusReq, libReq])
 }
 
 async function refreshAll(): Promise<void> {
@@ -1162,40 +1169,51 @@ export default function Panel() {
                       set(visibleLimitAtom, PAGE_SIZE)
                     }}
                   />
-                  <Row gap="sm" align="center" wrap>
-                    {renderFilterChip('all', m.filterAll, filter)}
-                    {shownPlatforms.map((p) => renderFilterChip(p.id, platformShortLabel(p.id, lang), filter))}
-                    {overflowPlatforms.length > 0 ? (
-                      <IconButton
-                        icon={moreOpen ? 'collapse' : 'more'}
-                        label={moreOpen ? m.filterLessTip : m.filterMoreTip(overflowPlatforms.length)}
-                        tooltip={moreOpen ? m.filterLessTip : m.filterMoreTip(overflowPlatforms.length)}
-                        size="sm"
-                        variant={isOverflowSelected && !moreOpen ? 'outline' : 'ghost'}
-                        tone={isOverflowSelected && !moreOpen ? 'accent' : 'neutral'}
-                        onPress={() => set(morePlatformsOpenAtom, !moreOpen)}
-                      />
-                    ) : null}
-                  </Row>
-                  {read(dedupeTip) ? <Callout tone="neutral" icon="info"><Text size="xs">{read(dedupeTip)}</Text></Callout> : null}
-                  {read(removeTip) ? <Callout tone="neutral" icon="info"><Text size="xs">{read(removeTip)}</Text></Callout> : null}
-                  {read(allItemsAtom).length > 0 ? (
-                    <Row justify="between" align="center">
-                      <Text size="xs" muted>{m.totalItems(items.length)}</Text>
-                      <IconButton icon="layers" label={m.dedupeLabel} tooltip={m.dedupeLabel} variant="ghost" size="xs" onPress={() => void runDedupe()} />
-                    </Row>
-                  ) : null}
-                  {items.length === 0 ? (
-                    <EmptyState icon="book" title={m.emptyTitle} description={m.emptyDesc} />
+                  {!read(libraryLoadedAtom) ? (
+                    <Box padding="md" radius="lg" border background="card">
+                      <Stack gap="sm">
+                        <Spinner label={m.libraryLoading} />
+                        <Skeleton shape="text" lines={3} label={m.libraryLoading} />
+                      </Stack>
+                    </Box>
                   ) : (
-                    <Stack gap="xs">
-                      {visibleItems.map((item) => renderLibraryRow(item, confirmingId === item.id, lang))}
-                      {items.length > visibleLimit ? (
-                        <Button size="sm" variant="ghost" onPress={() => set(visibleLimitAtom, visibleLimit + PAGE_SIZE)}>
-                          {m.btnShowMore(items.length - visibleLimit)}
-                        </Button>
+                    <>
+                      <Row gap="sm" align="center" wrap>
+                        {renderFilterChip('all', m.filterAll, filter)}
+                        {shownPlatforms.map((p) => renderFilterChip(p.id, platformShortLabel(p.id, lang), filter))}
+                        {overflowPlatforms.length > 0 ? (
+                          <IconButton
+                            icon={moreOpen ? 'collapse' : 'more'}
+                            label={moreOpen ? m.filterLessTip : m.filterMoreTip(overflowPlatforms.length)}
+                            tooltip={moreOpen ? m.filterLessTip : m.filterMoreTip(overflowPlatforms.length)}
+                            size="sm"
+                            variant={isOverflowSelected && !moreOpen ? 'outline' : 'ghost'}
+                            tone={isOverflowSelected && !moreOpen ? 'accent' : 'neutral'}
+                            onPress={() => set(morePlatformsOpenAtom, !moreOpen)}
+                          />
+                        ) : null}
+                      </Row>
+                      {read(dedupeTip) ? <Callout tone="neutral" icon="info"><Text size="xs">{read(dedupeTip)}</Text></Callout> : null}
+                      {read(removeTip) ? <Callout tone="neutral" icon="info"><Text size="xs">{read(removeTip)}</Text></Callout> : null}
+                      {read(allItemsAtom).length > 0 ? (
+                        <Row justify="between" align="center">
+                          <Text size="xs" muted>{m.totalItems(items.length)}</Text>
+                          <IconButton icon="layers" label={m.dedupeLabel} tooltip={m.dedupeLabel} variant="ghost" size="xs" onPress={() => void runDedupe()} />
+                        </Row>
                       ) : null}
-                    </Stack>
+                      {items.length === 0 ? (
+                        <EmptyState icon="book" title={m.emptyTitle} description={m.emptyDesc} />
+                      ) : (
+                        <Stack gap="xs">
+                          {visibleItems.map((item) => renderLibraryRow(item, confirmingId === item.id, lang))}
+                          {items.length > visibleLimit ? (
+                            <Button size="sm" variant="ghost" onPress={() => set(visibleLimitAtom, visibleLimit + PAGE_SIZE)}>
+                              {m.btnShowMore(items.length - visibleLimit)}
+                            </Button>
+                          ) : null}
+                        </Stack>
+                      )}
+                    </>
                   )}
                 </Stack>
               )}
