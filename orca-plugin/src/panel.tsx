@@ -18,17 +18,20 @@ import {
   ListItem,
   Markdown,
   plugin,
+  Progress,
   read,
   Row,
   Select,
   Separator,
   set,
+  Skeleton,
   Spinner,
   Stack,
   Switch,
   Tab,
   Tabs,
   Text,
+  Textarea,
   type PanelContext
 } from 'orca'
 import { getMessages, resolveUiLang, type ResolvedLang, type UiLanguagePref } from './i18n'
@@ -100,6 +103,7 @@ interface SettingsFormState {
   hasReaderApiKey: boolean
   readerApiKeyMasked: string
   readerApiKeysMasked: Record<string, string>
+  readerCustomPrompt: string
 }
 
 const DEFAULT_FORM: SettingsFormState = {
@@ -122,7 +126,8 @@ const DEFAULT_FORM: SettingsFormState = {
   readerReuseAsr: true,
   hasReaderApiKey: false,
   readerApiKeyMasked: '',
-  readerApiKeysMasked: {}
+  readerApiKeysMasked: {},
+  readerCustomPrompt: ''
 }
 
 // --- Core Reactive State (consolidated single source of truth) ---
@@ -134,6 +139,7 @@ const resolvedLangAtom = derived<ResolvedLang>(() => resolveUiLang(read(formAtom
 const urlInput = atom('')
 const forceAsrAtom = atom(false)
 const fetching = atom(false)
+const fetchProgressAtom = atom<{ active: boolean; percent: number; stage: string; detail: string } | null>(null)
 const fetchResult = atom<UnderstandOutput | null>(null)
 
 const searchQuery = atom('')
@@ -141,6 +147,7 @@ const platformFilter = atom<PlatformFilter>('all')
 const morePlatformsOpenAtom = atom(false)
 const visibleLimitAtom = atom(PAGE_SIZE)
 const allItemsAtom = atom<LibraryItemSummary[]>([])
+const libraryLoadedAtom = atom(false)
 
 /** Pre-lowercased search index computed once when items change (zero allocations per keystroke). */
 const indexedItemsAtom = derived(() =>
@@ -194,8 +201,10 @@ const readerModelsAtom = atom<string[]>([])
 const readerModelsBusyAtom = atom(false)
 const readerModelsTipAtom = atom('')
 
-const distillingAtom = atom(false)
-const distillTipAtom = atom<{ ok: boolean; text: string } | null>(null)
+const distillingIdAtom = atom<string | null>(null)
+const distillTipAtom = atom<{ id: string; ok: boolean; text: string } | null>(null)
+const promptEditorOpenAtom = atom(false)
+const promptTipAtom = atom('')
 const settingsSavedTip = atom('')
 const mcpBusyBotAtom = atom<string | null>(null)
 const mcpTipAtom = atom<{ ok: boolean; text: string } | null>(null)
@@ -229,7 +238,8 @@ function applySettings(s: ReadSettings): void {
     readerReuseAsr: s.readerReuseAsrKey !== false,
     hasReaderApiKey: Boolean(s.hasReaderApiKey),
     readerApiKeyMasked: s.readerApiKeyMasked || '',
-    readerApiKeysMasked: s.readerApiKeysMasked || {}
+    readerApiKeysMasked: s.readerApiKeysMasked || {},
+    readerCustomPrompt: s.readerCustomPrompt || ''
   })
 }
 
@@ -238,26 +248,31 @@ let refreshInFlight: Promise<void> | null = null
 let refreshQueued = false
 
 async function runRefreshOnce(): Promise<void> {
-  const [st, lib] = await Promise.all([
-    plugin.request('status.get'),
-    plugin.request('library.list', { limit: 500 })
-  ])
-  set(statusAtom, st)
-  set(allItemsAtom, lib.items)
-  const activePlatform = read(platformFilter)
-  const present = new Set(lib.items.map((item) => normalizeSourceType(item.sourceType)))
-  if (activePlatform !== 'all' && !present.has(activePlatform)) set(platformFilter, 'all')
-  if (present.size <= MAX_VISIBLE_PLATFORM_CHIPS && read(morePlatformsOpenAtom)) set(morePlatformsOpenAtom, false)
-
-  if (st?.asrInstallState) {
-    const m = getMessages(resolveUiLang((st.settings?.uiLanguage as UiLanguagePref) || 'auto'))
-    set(asrInstallingAtom, st.asrInstallState.status === 'running')
-    if (st.asrInstallState.status === 'done') set(asrInstallTipAtom, { ok: true, text: m.tipAsrInstallDone })
-    else if (st.asrInstallState.status === 'error') {
-      set(asrInstallTipAtom, { ok: false, text: st.asrInstallState.message || m.tipAsrInstallFail })
+  const statusReq = plugin.request('status.get').then((st) => {
+    set(statusAtom, st)
+    if (st?.asrInstallState) {
+      const m = getMessages(resolveUiLang((st.settings?.uiLanguage as UiLanguagePref) || 'auto'))
+      set(asrInstallingAtom, st.asrInstallState.status === 'running')
+      if (st.asrInstallState.status === 'done') set(asrInstallTipAtom, { ok: true, text: m.tipAsrInstallDone })
+      else if (st.asrInstallState.status === 'error') {
+        set(asrInstallTipAtom, { ok: false, text: st.asrInstallState.message || m.tipAsrInstallFail })
+      }
     }
-  }
-  if (st?.settings) applySettings(st.settings)
+    if (st?.settings) applySettings(st.settings)
+  })
+  const libReq = plugin
+    .request('library.list', { limit: 500 })
+    .then((lib) => {
+      set(allItemsAtom, lib.items)
+      const activePlatform = read(platformFilter)
+      const present = new Set(lib.items.map((item) => normalizeSourceType(item.sourceType)))
+      if (activePlatform !== 'all' && !present.has(activePlatform)) set(platformFilter, 'all')
+      if (present.size <= MAX_VISIBLE_PLATFORM_CHIPS && read(morePlatformsOpenAtom)) set(morePlatformsOpenAtom, false)
+    })
+    .finally(() => {
+      set(libraryLoadedAtom, true)
+    })
+  await Promise.allSettled([statusReq, libReq])
 }
 
 async function refreshAll(): Promise<void> {
@@ -296,7 +311,8 @@ async function saveReadSettings(patchOverride?: Partial<ReadSettings>): Promise<
     readerMode: patchOverride?.readerMode ?? f.readerMode,
     readerModel: (patchOverride?.readerModel ?? f.readerModel).trim(),
     readerApiBase: (patchOverride?.readerApiBase ?? f.readerApiBase).trim(),
-    readerReuseAsrKey: patchOverride?.readerReuseAsrKey ?? f.readerReuseAsr
+    readerReuseAsrKey: patchOverride?.readerReuseAsrKey ?? f.readerReuseAsr,
+    readerCustomPrompt: (patchOverride?.readerCustomPrompt ?? f.readerCustomPrompt).trim()
   }
   if (apiKey) patch.asrApiKey = apiKey
   if (readerApiKey) patch.readerApiKey = readerApiKey
@@ -318,7 +334,13 @@ async function saveReadSettings(patchOverride?: Partial<ReadSettings>): Promise<
   const m = getMessages(resolveUiLang((res.settings.uiLanguage as UiLanguagePref) || 'auto'))
   set(
     settingsSavedTip,
-    apiKey ? m.savedKeyTip : patchOverride?.readerMode ? m.readerSavedTip : m.savedThresholdTip(res.settings.workerThresholdChars)
+    apiKey
+      ? m.savedKeyTip
+      : patchOverride?.readerCustomPrompt !== undefined
+        ? m.promptSavedTip
+        : patchOverride?.readerMode
+          ? m.readerSavedTip
+          : m.savedThresholdTip(res.settings.workerThresholdChars)
   )
 }
 
@@ -379,8 +401,14 @@ async function fetchAsrModels(): Promise<void> {
   }
 }
 
-async function openPreview(ref: string, view?: PreviewView): Promise<void> {
+async function openPreview(ref: string, view?: PreviewView, opts?: { preserveTip?: boolean }): Promise<void> {
+  const prevId = read(previewAtom)?.id
   set(pendingRemove, null)
+  if (!opts?.preserveTip && prevId !== ref) {
+    set(distillTipAtom, null)
+    set(promptTipAtom, '')
+    set(promptEditorOpenAtom, false)
+  }
   const res = await plugin.request('library.show', view ? { ref, view } : { ref })
   if (res.ok && res.content !== undefined) {
     set(previewAtom, {
@@ -404,6 +432,13 @@ async function openPreview(ref: string, view?: PreviewView): Promise<void> {
   }
 }
 
+function closePreview(): void {
+  set(previewAtom, null)
+  set(distillTipAtom, null)
+  set(promptTipAtom, '')
+  set(promptEditorOpenAtom, false)
+}
+
 function switchPreviewView(nextView: PreviewView): void {
   const cur = read(previewAtom)
   if (!cur || cur.view === nextView) return
@@ -413,24 +448,32 @@ function switchPreviewView(nextView: PreviewView): void {
 
 async function runDistillCurrent(): Promise<void> {
   const cur = read(previewAtom)
-  if (!cur || read(distillingAtom)) return
-  set(distillingAtom, true)
+  if (!cur || read(distillingIdAtom)) return
+  const targetId = cur.id
+  set(distillingIdAtom, targetId)
   set(distillTipAtom, null)
   const m = getMessages(read(resolvedLangAtom))
   try {
-    const res = await plugin.request('library.distill', { ref: cur.id }, { timeoutMs: 110_000 })
-    set(distillTipAtom, {
-      ok: res.ok,
-      text: res.ok ? m.tipDistillDone(res.model || '', res.chars || 0) : res.message || m.tipDistillFail
-    })
+    const res = await plugin.request('library.distill', { ref: targetId }, { timeoutMs: 110_000 })
+    if (read(previewAtom)?.id === targetId) {
+      set(distillTipAtom, {
+        id: targetId,
+        ok: res.ok,
+        text: res.ok ? m.tipDistillDone(res.model || '', res.chars || 0) : res.message || m.tipDistillFail
+      })
+    }
     if (res.ok) {
-      await openPreview(cur.id, 'digest')
+      if (read(previewAtom)?.id === targetId) {
+        await openPreview(targetId, 'digest', { preserveTip: true })
+      }
       await refreshAll()
     }
   } catch (e: any) {
-    set(distillTipAtom, { ok: false, text: e?.message || m.tipDistillFail })
+    if (read(previewAtom)?.id === targetId) {
+      set(distillTipAtom, { id: targetId, ok: false, text: e?.message || m.tipDistillFail })
+    }
   } finally {
-    set(distillingAtom, false)
+    if (read(distillingIdAtom) === targetId) set(distillingIdAtom, null)
   }
 }
 
@@ -438,6 +481,7 @@ async function runUnderstand(forceAsr = false): Promise<void> {
   const source = read(urlInput).trim()
   if (!source) return
   set(fetching, true)
+  set(fetchProgressAtom, { active: true, percent: 5, stage: 'start', detail: '' })
   set(fetchResult, null)
   try {
     const res = await plugin.request('video.understand', { source, forceAsr }, { timeoutMs: 120_000 })
@@ -448,6 +492,7 @@ async function runUnderstand(forceAsr = false): Promise<void> {
     }
   } finally {
     set(fetching, false)
+    set(fetchProgressAtom, null)
   }
 }
 
@@ -561,6 +606,18 @@ export function setup(ctx: PanelContext): void {
     }),
     plugin.on('auth.changed', () => {
       void refreshAll()
+    }),
+    plugin.on('video.progress', (payload) => {
+      if (!payload || payload.active === false) {
+        set(fetchProgressAtom, null)
+        return
+      }
+      set(fetchProgressAtom, {
+        active: true,
+        percent: Math.max(0, Math.min(100, Number(payload.percent) || 0)),
+        stage: String(payload.stage || ''),
+        detail: String(payload.detail || '')
+      })
     })
   )
   void refreshAll()
@@ -841,7 +898,18 @@ export default function Panel() {
                         {isFetching ? m.btnFetching : m.btnFetch}
                       </Button>
                     </Row>
-                    {isFetching ? <Spinner label={m.spinnerFetching} /> : null}
+                    {isFetching ? (
+                      read(fetchProgressAtom)?.detail ? (
+                        <Stack gap="xs">
+                          <Progress
+                            label={`${read(fetchProgressAtom)?.detail} (${read(fetchProgressAtom)?.percent ?? 0}%)`}
+                            value={read(fetchProgressAtom)?.percent ?? 0}
+                          />
+                        </Stack>
+                      ) : (
+                        <Spinner label={m.spinnerFetching} />
+                      )
+                    ) : null}
                     <Collapsible title={m.fetchOptionsLabel} defaultOpen={false}>
                       <Stack gap="xs">
                         <Switch label={m.optForceAsr} checked={read(forceAsrAtom)} onChange={(checked) => set(forceAsrAtom, checked)} />
@@ -911,7 +979,7 @@ export default function Panel() {
               {preview ? (
                 <Stack gap="sm">
                   <Row justify="between" align="center">
-                    <Button variant="ghost" size="sm" onPress={() => set(previewAtom, null)}>{m.btnBackList}</Button>
+                    <Button variant="ghost" size="sm" onPress={closePreview}>{m.btnBackList}</Button>
                     {preview.sourceUrl ? <Link href={preview.sourceUrl}>{m.linkOpenOriginal}</Link> : null}
                   </Row>
                   <Stack gap="xs">
@@ -927,55 +995,147 @@ export default function Panel() {
                   ) : null}
                   <Tabs label="View" value={preview.view} onChange={(v) => switchPreviewView(v as PreviewView)}>
                     <Tab value="raw" label={m.viewRaw}>
-                      <Box paddingY="sm"><CodeView code={preview.rawContent} language="markdown" wrap /></Box>
+                      <Box padding="md" radius="lg" border background="card" maxHeight={460} scroll="y">
+                        <CodeView code={preview.rawContent} language="markdown" wrap />
+                      </Box>
                     </Tab>
                     <Tab value="cleaned" label={m.viewCleaned}>
-                      <Box paddingY="sm">
-                        <Stack gap="xs">
-                          {/(?:^|\n)(?:##\s*(?:高赞评论|热门弹幕)|###\s*精选热评|热评[：:])/m.test(preview.rawContent) ? (
-                            <Text size="xs" muted>{m.cleanedIsolatedNote}</Text>
-                          ) : null}
-                          <Box padding="md" radius="md" border background="card" maxHeight={460} scroll="y">
-                            <Markdown content={preview.cleanedContent} />
-                          </Box>
-                        </Stack>
+                      <Box padding="md" radius="lg" border background="card" maxHeight={460} scroll="y">
+                        <Markdown content={preview.cleanedContent} />
                       </Box>
                     </Tab>
                     <Tab value="digest" label={preview.hasDigest ? m.viewDigestDone : m.viewDigest}>
-                      <Box paddingY="sm">
-                        <Stack gap="sm">
-                          {f.readerMode !== 'off' ? (
-                            <Row justify="between" align="center">
-                              <Button
-                                size="sm"
-                                variant={preview.hasDigest ? 'ghost' : 'outline'}
-                                icon="sparkles"
-                                disabled={read(distillingAtom)}
-                                onPress={() => void runDistillCurrent()}
-                              >
-                                {read(distillingAtom) ? m.btnDistilling : preview.hasDigest ? m.btnRedistill : m.btnDistillNow}
-                              </Button>
-                              {read(distillingAtom) ? <Spinner label={m.btnDistilling} /> : null}
-                            </Row>
-                          ) : null}
-                          {read(distillTipAtom) ? (
-                            <Callout tone={read(distillTipAtom)?.ok ? 'success' : 'danger'}>
-                              <Text size="xs">{read(distillTipAtom)?.text}</Text>
-                            </Callout>
-                          ) : null}
-                          {preview.hasDigest && preview.digestContent ? (
-                            <Box padding="md" radius="md" border="accent" background="accent" maxHeight={460} scroll="y">
-                              <Markdown content={preview.digestContent} />
+                      {(() => {
+                        const activeTip = read(distillTipAtom)?.id === preview.id ? read(distillTipAtom) : null
+                        const isDistillingThis = read(distillingIdAtom) === preview.id
+                        const promptOpen = read(promptEditorOpenAtom)
+                        const hasReader = f.readerMode !== 'off'
+                        return (
+                          <Box radius="lg" border background="card">
+                            {hasReader ? (
+                              <>
+                                <Box paddingX="md" paddingY="xs">
+                                  <Row justify="between" align="center" gap="xs">
+                                    {isDistillingThis ? (
+                                      <Spinner label={m.btnDistilling} />
+                                    ) : (
+                                      <Text size="xs" muted={!f.readerCustomPrompt} tone={f.readerCustomPrompt ? 'accent' : 'neutral'} truncate>
+                                        {f.readerCustomPrompt ? m.digestHeaderCustom : m.digestHeaderDefault}
+                                      </Text>
+                                    )}
+                                    <Row gap="xs" align="center">
+                                      <Button
+                                        size="xs"
+                                        variant="ghost"
+                                        tone={promptOpen || f.readerCustomPrompt ? 'accent' : 'neutral'}
+                                        icon="edit"
+                                        onPress={() => {
+                                          set(promptTipAtom, '')
+                                          set(promptEditorOpenAtom, !promptOpen)
+                                        }}
+                                      >
+                                        {m.customPromptTitle}
+                                      </Button>
+                                      {preview.hasDigest ? (
+                                        <Button
+                                          size="xs"
+                                          variant="ghost"
+                                          tone="neutral"
+                                          icon="refresh"
+                                          disabled={Boolean(read(distillingIdAtom))}
+                                          onPress={() => void runDistillCurrent()}
+                                        >
+                                          {isDistillingThis ? m.btnDistilling : m.btnRedistill}
+                                        </Button>
+                                      ) : null}
+                                    </Row>
+                                  </Row>
+                                </Box>
+                                <Separator />
+                                {activeTip ? (
+                                  <>
+                                    <Box paddingX="md" paddingY="xs" background={activeTip.ok ? 'success' : 'danger'}>
+                                      <Text size="xs" tone={activeTip.ok ? 'success' : 'danger'}>{activeTip.text}</Text>
+                                    </Box>
+                                    <Separator />
+                                  </>
+                                ) : null}
+                                {promptOpen ? (
+                                  <>
+                                    <Box padding="md" background="muted">
+                                      <Stack gap="sm">
+                                        <Text size="xs" muted>{m.customPromptDesc}</Text>
+                                        <Textarea
+                                          label={m.customPromptLabel}
+                                          labelHidden
+                                          rows={4}
+                                          placeholder={st?.defaultReaderPrompt || ''}
+                                          value={f.readerCustomPrompt}
+                                          onChange={(v) => patchForm({ readerCustomPrompt: v })}
+                                        />
+                                        <Row justify="between" align="center" gap="xs">
+                                          <Box>{read(promptTipAtom) ? <Text size="xs" tone="success">{read(promptTipAtom)}</Text> : null}</Box>
+                                          <Row gap="xs" align="center">
+                                            {f.readerCustomPrompt ? (
+                                              <Button
+                                                size="xs"
+                                                variant="ghost"
+                                                onPress={async () => {
+                                                  patchForm({ readerCustomPrompt: '' })
+                                                  await saveReadSettings({ readerCustomPrompt: '' })
+                                                  set(promptTipAtom, m.promptSavedTip)
+                                                }}
+                                              >
+                                                {m.btnResetPrompt}
+                                              </Button>
+                                            ) : null}
+                                            <Button
+                                              size="xs"
+                                              variant="outline"
+                                              icon="check"
+                                              onPress={async () => {
+                                                await saveReadSettings({ readerCustomPrompt: read(formAtom).readerCustomPrompt })
+                                                set(promptTipAtom, m.promptSavedTip)
+                                              }}
+                                            >
+                                              {m.btnSavePrompt}
+                                            </Button>
+                                          </Row>
+                                        </Row>
+                                      </Stack>
+                                    </Box>
+                                    <Separator />
+                                  </>
+                                ) : null}
+                              </>
+                            ) : null}
+                            <Box padding="md" maxHeight={460} scroll="y">
+                              {preview.hasDigest && preview.digestContent ? (
+                                <Markdown content={preview.digestContent} />
+                              ) : (
+                                <EmptyState icon="lightbulb" title={m.noDigestTitle} description={hasReader ? m.noDigestDescReader : m.noDigestDesc}>
+                                  {hasReader ? (
+                                    <Button
+                                      size="sm"
+                                      variant="solid"
+                                      tone="accent"
+                                      icon="lightbulb"
+                                      disabled={Boolean(read(distillingIdAtom))}
+                                      onPress={() => void runDistillCurrent()}
+                                    >
+                                      {isDistillingThis ? m.btnDistilling : m.btnDistillNow}
+                                    </Button>
+                                  ) : null}
+                                </EmptyState>
+                              )}
                             </Box>
-                          ) : (
-                            <EmptyState icon="lightbulb" title={m.noDigestTitle} description={m.noDigestDesc} />
-                          )}
-                        </Stack>
-                      </Box>
+                          </Box>
+                        )
+                      })()}
                     </Tab>
                   </Tabs>
                   <Row justify="start">
-                    <Button variant="ghost" size="sm" onPress={() => set(previewAtom, null)}>{m.btnBackList}</Button>
+                    <Button variant="ghost" size="sm" onPress={closePreview}>{m.btnBackList}</Button>
                   </Row>
                 </Stack>
               ) : (
@@ -991,40 +1151,51 @@ export default function Panel() {
                       set(visibleLimitAtom, PAGE_SIZE)
                     }}
                   />
-                  <Row gap="sm" align="center" wrap>
-                    {renderFilterChip('all', m.filterAll, filter)}
-                    {shownPlatforms.map((p) => renderFilterChip(p.id, platformShortLabel(p.id, lang), filter))}
-                    {overflowPlatforms.length > 0 ? (
-                      <IconButton
-                        icon={moreOpen ? 'collapse' : 'more'}
-                        label={moreOpen ? m.filterLessTip : m.filterMoreTip(overflowPlatforms.length)}
-                        tooltip={moreOpen ? m.filterLessTip : m.filterMoreTip(overflowPlatforms.length)}
-                        size="sm"
-                        variant={isOverflowSelected && !moreOpen ? 'outline' : 'ghost'}
-                        tone={isOverflowSelected && !moreOpen ? 'accent' : 'neutral'}
-                        onPress={() => set(morePlatformsOpenAtom, !moreOpen)}
-                      />
-                    ) : null}
-                  </Row>
-                  {read(dedupeTip) ? <Callout tone="neutral" icon="info"><Text size="xs">{read(dedupeTip)}</Text></Callout> : null}
-                  {read(removeTip) ? <Callout tone="neutral" icon="info"><Text size="xs">{read(removeTip)}</Text></Callout> : null}
-                  {read(allItemsAtom).length > 0 ? (
-                    <Row justify="between" align="center">
-                      <Text size="xs" muted>{m.totalItems(items.length)}</Text>
-                      <IconButton icon="layers" label={m.dedupeLabel} tooltip={m.dedupeLabel} variant="ghost" size="xs" onPress={() => void runDedupe()} />
-                    </Row>
-                  ) : null}
-                  {items.length === 0 ? (
-                    <EmptyState icon="book" title={m.emptyTitle} description={m.emptyDesc} />
+                  {!read(libraryLoadedAtom) ? (
+                    <Box padding="md" radius="lg" border background="card">
+                      <Stack gap="sm">
+                        <Spinner label={m.libraryLoading} />
+                        <Skeleton shape="text" lines={3} label={m.libraryLoading} />
+                      </Stack>
+                    </Box>
                   ) : (
-                    <Stack gap="xs">
-                      {visibleItems.map((item) => renderLibraryRow(item, confirmingId === item.id, lang))}
-                      {items.length > visibleLimit ? (
-                        <Button size="sm" variant="ghost" onPress={() => set(visibleLimitAtom, visibleLimit + PAGE_SIZE)}>
-                          {m.btnShowMore(items.length - visibleLimit)}
-                        </Button>
+                    <>
+                      <Row gap="sm" align="center" wrap>
+                        {renderFilterChip('all', m.filterAll, filter)}
+                        {shownPlatforms.map((p) => renderFilterChip(p.id, platformShortLabel(p.id, lang), filter))}
+                        {overflowPlatforms.length > 0 ? (
+                          <IconButton
+                            icon={moreOpen ? 'collapse' : 'more'}
+                            label={moreOpen ? m.filterLessTip : m.filterMoreTip(overflowPlatforms.length)}
+                            tooltip={moreOpen ? m.filterLessTip : m.filterMoreTip(overflowPlatforms.length)}
+                            size="sm"
+                            variant={isOverflowSelected && !moreOpen ? 'outline' : 'ghost'}
+                            tone={isOverflowSelected && !moreOpen ? 'accent' : 'neutral'}
+                            onPress={() => set(morePlatformsOpenAtom, !moreOpen)}
+                          />
+                        ) : null}
+                      </Row>
+                      {read(dedupeTip) ? <Callout tone="neutral" icon="info"><Text size="xs">{read(dedupeTip)}</Text></Callout> : null}
+                      {read(removeTip) ? <Callout tone="neutral" icon="info"><Text size="xs">{read(removeTip)}</Text></Callout> : null}
+                      {read(allItemsAtom).length > 0 ? (
+                        <Row justify="between" align="center">
+                          <Text size="xs" muted>{m.totalItems(items.length)}</Text>
+                          <IconButton icon="layers" label={m.dedupeLabel} tooltip={m.dedupeLabel} variant="ghost" size="xs" onPress={() => void runDedupe()} />
+                        </Row>
                       ) : null}
-                    </Stack>
+                      {items.length === 0 ? (
+                        <EmptyState icon="book" title={m.emptyTitle} description={m.emptyDesc} />
+                      ) : (
+                        <Stack gap="xs">
+                          {visibleItems.map((item) => renderLibraryRow(item, confirmingId === item.id, lang))}
+                          {items.length > visibleLimit ? (
+                            <Button size="sm" variant="ghost" onPress={() => set(visibleLimitAtom, visibleLimit + PAGE_SIZE)}>
+                              {m.btnShowMore(items.length - visibleLimit)}
+                            </Button>
+                          ) : null}
+                        </Stack>
+                      )}
+                    </>
                   )}
                 </Stack>
               )}
@@ -1045,9 +1216,9 @@ export default function Panel() {
                         label={m.readModeLabel}
                         value={f.readMode}
                         options={[
-                          { value: 'auto', label: lang === 'en' ? 'Auto (delegate long or flagged)' : '自动分流（超阈值或高风险先提纯）' },
-                          { value: 'direct', label: lang === 'en' ? 'Always read directly' : '始终由主 Bot 直读' },
-                          { value: 'worker', label: lang === 'en' ? 'Max Isolation (always digest first)' : '最高安全隔离（全部先提纯）' }
+                          { value: 'auto', label: lang === 'en' ? 'Auto (digest long or flagged)' : '自动分流（超阈值或高风险先提纯）' },
+                          { value: 'worker', label: lang === 'en' ? 'Always digest first (max isolation)' : '全部先提纯（最高安全隔离）' },
+                          { value: 'direct', label: lang === 'en' ? 'Always read directly (high risk)' : '始终由主 Bot 直读（高风险）' }
                         ]}
                         onChange={(v) => {
                           const mode = v as 'auto' | 'direct' | 'worker'
@@ -1055,13 +1226,20 @@ export default function Panel() {
                           void saveReadSettings({ readMode: mode })
                         }}
                       />
-                      <Input
-                        label={m.thresholdLabel}
-                        placeholder="5000"
-                        value={f.thresholdInput}
-                        onChange={(v) => patchForm({ thresholdInput: v })}
-                        onSubmit={() => void saveReadSettings()}
-                      />
+                      {f.readMode === 'auto' ? (
+                        <Input
+                          label={m.thresholdLabel}
+                          placeholder="5000"
+                          value={f.thresholdInput}
+                          onChange={(v) => patchForm({ thresholdInput: v })}
+                          onSubmit={() => void saveReadSettings()}
+                        />
+                      ) : null}
+                      {f.readMode === 'direct' ? (
+                        <Callout tone="warning" icon="warning" title={m.directModeWarnTitle}>
+                          <Text size="xs">{m.directModeWarnDesc}</Text>
+                        </Callout>
+                      ) : null}
                     </Stack>
                     <Box paddingY="xs"><Separator /></Box>
                     <Stack gap="sm">
@@ -1070,9 +1248,9 @@ export default function Panel() {
                         value={f.readerMode}
                         options={[
                           { value: 'off', label: lang === 'en' ? 'Off' : '关闭' },
-                          { value: 'cli_codex', label: lang === 'en' ? `Codex CLI${st?.readerClis?.codex?.ready ? ' ✓' : ' (not found)'}` : `本机 Codex 套餐${st?.readerClis?.codex?.ready ? ' ✓' : '（未检测到）'}` },
-                          { value: 'cli_agy', label: lang === 'en' ? `Antigravity CLI${st?.readerClis?.agy?.ready ? ' ✓' : ' (not found)'}` : `本机 Antigravity 套餐${st?.readerClis?.agy?.ready ? ' ✓' : '（未检测到）'}` },
-                          { value: 'cli_claude', label: lang === 'en' ? `Claude Code CLI${st?.readerClis?.claude?.ready ? ' ✓' : ' (not found)'}` : `本机 Claude 套餐${st?.readerClis?.claude?.ready ? ' ✓' : '（未检测到）'}` },
+                          { value: 'cli_codex', label: lang === 'en' ? `Codex CLI${st?.readerClis?.codex?.ready ? '' : ' (not found)'}` : `本机 Codex 套餐${st?.readerClis?.codex?.ready ? '' : '（未检测到）'}` },
+                          { value: 'cli_agy', label: lang === 'en' ? `Antigravity CLI${st?.readerClis?.agy?.ready ? '' : ' (not found)'}` : `本机 Antigravity 套餐${st?.readerClis?.agy?.ready ? '' : '（未检测到）'}` },
+                          { value: 'cli_claude', label: lang === 'en' ? `Claude Code CLI${st?.readerClis?.claude?.ready ? '' : ' (not found)'}` : `本机 Claude 套餐${st?.readerClis?.claude?.ready ? '' : '（未检测到）'}` },
                           { value: 'http', label: 'HTTP API' }
                         ]}
                         onChange={(v) => {
@@ -1083,6 +1261,9 @@ export default function Panel() {
                           void saveReadSettings({ readerMode: rMode, readerModel: '' })
                         }}
                       />
+                      {f.readerMode === 'off' ? (
+                        <Text size="xs" muted>{m.readerOffHint}</Text>
+                      ) : null}
                       {f.readerMode !== 'off' ? (
                         <Stack gap="sm">
                           {f.readerMode === 'http' ? (

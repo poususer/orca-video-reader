@@ -100,6 +100,7 @@ test("settings persistence, digest reuse, and read strategy follow custom thresh
       readerApiKey: "",
       readerApiKeys: {},
       readerReuseAsrKey: true,
+      readerCustomPrompt: "",
     });
     const updated = saveUserSettings(tmpDir, {
       readMode: "auto",

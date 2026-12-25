@@ -23,6 +23,7 @@ export const DEFAULT_SETTINGS = {
   readerApiKey: "",
   readerApiKeys: {},
   readerReuseAsrKey: true,
+  readerCustomPrompt: "",
 };
 
 const settingsCache = createStatCache({ maxEntries: 32, statTtlMs: 0 });
@@ -103,6 +104,7 @@ function parseSettingsObject(raw) {
   if (legacyReaderKey && !readerApiKeys[readerSlot]) readerApiKeys[readerSlot] = legacyReaderKey;
   const readerApiKey = readerApiKeys[readerSlot] || legacyReaderKey || "";
   const readerReuseAsrKey = typeof raw?.readerReuseAsrKey === "boolean" ? raw.readerReuseAsrKey : DEFAULT_SETTINGS.readerReuseAsrKey;
+  const readerCustomPrompt = typeof raw?.readerCustomPrompt === "string" ? raw.readerCustomPrompt.trim().slice(0, 2000) : "";
   return {
     uiLanguage,
     readMode,
@@ -122,6 +124,7 @@ function parseSettingsObject(raw) {
     readerApiKey,
     readerApiKeys,
     readerReuseAsrKey,
+    readerCustomPrompt,
   };
 }
 
@@ -204,6 +207,7 @@ export function saveUserSettings(dataRoot, patch = {}) {
     next.readerApiKey = next.readerApiKeys[targetReaderSlot] || "";
   }
   if (typeof patch.readerReuseAsrKey === "boolean") next.readerReuseAsrKey = patch.readerReuseAsrKey;
+  if (typeof patch.readerCustomPrompt === "string") next.readerCustomPrompt = patch.readerCustomPrompt.trim().slice(0, 2000);
 
   const p = settingsFilePath(dataRoot);
   atomicWriteJson(p, next, { pretty: true, trailingNewline: true, mode: 0o600 });
@@ -243,6 +247,7 @@ export function toPublicSettings(settings) {
     hasReaderApiKey: Boolean(s.readerApiKey),
     readerApiKeyMasked: maskApiKey(s.readerApiKey || ""),
     readerApiKeysMasked,
+    readerCustomPrompt: String(s.readerCustomPrompt || ""),
   };
 }
 

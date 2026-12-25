@@ -184,9 +184,9 @@ test('e2e playbook (zero-mock worker): full library lifecycle — filter, overfl
       const rawCode = view.find({ type: 'CodeView' }) as any
       assert.ok(rawCode)
       assert.match(String(rawCode.props?.code ?? ''), /高赞评论/)
-      // Switch to cleaned tab -> isolation hint shown & comments/danmaku stripped
+      // Switch to cleaned tab -> comments/danmaku stripped cleanly without redundant banner text
       await view.select({ type: 'Tabs', label: 'View' }, 'cleaned')
-      assert.ok(view.find({ type: 'Text', text: /已默认隔离评论与弹幕/ }))
+      assert.equal(view.find({ type: 'Text', text: /已默认隔离评论与弹幕/ }), null)
       const mdNodes = view.findAll({ type: 'Markdown' })
       const renderedMd = mdNodes.map((n: any) => String(n.props?.content ?? '')).join('\n')
       assert.match(renderedMd, /Tokio 异步调度器核心机制/)

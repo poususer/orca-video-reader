@@ -5,6 +5,7 @@ import { inflateRawSync } from "node:zlib";
 import { cacheKey } from "./cache.js";
 import { assertPublicUrl, fetchGuarded } from "./net.js";
 import { createTextLib } from "./textlib.js";
+import { ASR_OVERLAP_SECONDS, dedupeAsrOverlap, inferAsrLanguage, planAsrSegments } from "../runtime/asr.js";
 
 export const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
@@ -1081,6 +1082,13 @@ export function createEngine({ ctx, cache, fetchImpl }) {
 
   async function runAsr(inp, meta, options, tried, chosen, tempPath) {
     const c = s();
+    const emitProgress = (stage, percent, detail = "") => {
+      try {
+        options.onProgress?.({ stage, percent, detail });
+      } catch {
+        // ignore progress callback errors
+      }
+    };
     const ff = makeRunner();
     if (!ff.available) {
       tried.push({ route: "asr", ok: false, note: "未找到 FFmpeg 服务" });
@@ -1097,6 +1105,7 @@ export function createEngine({ ctx, cache, fetchImpl }) {
     let audioSrc = "";
     try {
       if (inp.kind === "bilibili") {
+        emitProgress("download", 32, "正在下载 B 站音轨…");
         const info = meta.__info;
         const play = await biliPlayurl({ bvid: info.bvid, cid: meta.__cid || info.cid }, cookie(), { fetchImpl });
         const sortedAudio = [...play.audio].sort((a, b) => (a.bandwidth || 0) - (b.bandwidth || 0));
@@ -1156,12 +1165,17 @@ export function createEngine({ ctx, cache, fetchImpl }) {
       }
     }
 
+    const inferredLang =
+      options.language ||
+      c.asrLanguage ||
+      inferAsrLanguage({ platform: meta.platform || inp.kind, title: meta.title, desc: meta.desc });
+
     const recognizeChunk = async (wavBuf) => {
       let lastErr = null;
       for (let attempt = 0; attempt < 2; attempt++) {
         options.signal?.throwIfAborted?.();
         try {
-          const r = await asr.recognize({ read: async () => wavBuf }, false);
+          const r = await asr.recognize({ read: async () => wavBuf }, { language: inferredLang });
           const t = String(r?.text || "").trim();
           if (t) return { text: t, err: null };
           lastErr = new Error("语音识别返回为空");
@@ -1174,6 +1188,7 @@ export function createEngine({ ctx, cache, fetchImpl }) {
 
     const targetSec = totalDur > 0 ? Math.min(totalDur, maxSeconds) : maxSeconds;
     if (totalDur > 0 && targetSec <= chunkSeconds) {
+      emitProgress("asr", 52, `正在语音转写（约 ${Math.round(targetSec)} 秒）…`);
       let wav;
       try {
         wav = await extractAudioWav(ff.run, audioSrc, { startSec: 0, maxSeconds: Math.ceil(targetSec) });
@@ -1191,7 +1206,8 @@ export function createEngine({ ctx, cache, fetchImpl }) {
       });
       if (!ok) return null;
       chosen.add("asr");
-      return { text: res.text.slice(0, 12e4), source: "asr", language: options.language || c.asrLanguage || null };
+      emitProgress("asr", 86, "语音转写完成");
+      return { text: res.text.slice(0, 12e4), source: "asr", language: inferredLang === "auto" ? null : inferredLang };
     }
 
     const segTexts = [];
@@ -1199,10 +1215,18 @@ export function createEngine({ ctx, cache, fetchImpl }) {
     let failCount = 0;
     let totalSegs = 0;
     let lastChunkErr = null;
-    for (let start = 0; start < targetSec; start += chunkSeconds) {
+    let prevRawText = "";
+    const segments = planAsrSegments(targetSec, chunkSeconds, ASR_OVERLAP_SECONDS);
+    const estTotalSegs = Math.max(1, segments.length);
+    for (const { start, segLen, end } of segments) {
       options.signal?.throwIfAborted?.();
-      const segLen = Math.min(chunkSeconds, Math.ceil(targetSec - start));
-      if (segLen < 1) break;
+      const segIdx = totalSegs + 1;
+      const pct = Math.min(85, Math.round(45 + ((segIdx - 1) / estTotalSegs) * 40));
+      emitProgress(
+        "asr",
+        pct,
+        `正在语音转写：第 ${segIdx} / ${estTotalSegs} 段（${formatSecStamp(start)}–${formatSecStamp(end)}）…`
+      );
       let wav;
       try {
         wav = await extractAudioWav(ff.run, audioSrc, { startSec: start, maxSeconds: segLen });
@@ -1221,10 +1245,13 @@ export function createEngine({ ctx, cache, fetchImpl }) {
       const res = await recognizeChunk(wav);
       if (res.text) {
         okCount++;
-        segTexts.push(`[${formatSecStamp(start)}] ${res.text}`);
+        const stitched = prevRawText ? dedupeAsrOverlap(prevRawText, res.text) : res.text;
+        prevRawText = res.text;
+        if (stitched) segTexts.push(`[${formatSecStamp(start)}] ${stitched}`);
       } else {
         failCount++;
         lastChunkErr = res.err;
+        prevRawText = "";
         segTexts.push(`[${formatSecStamp(start)}] （本段语音识别失败）`);
       }
     }
@@ -1238,7 +1265,8 @@ export function createEngine({ ctx, cache, fetchImpl }) {
     tried.push({ route: "asr", ok, note: noteParts.join("；") || "语音识别没有返回文字", ms: Date.now() - t0 });
     if (!ok) return null;
     chosen.add("asr");
-    return { text, source: "asr", language: options.language || c.asrLanguage || null };
+    emitProgress("asr", 86, `语音转写完成（${okCount}/${totalSegs} 段）`);
+    return { text, source: "asr", language: inferredLang === "auto" ? null : inferredLang };
   }
 
   async function resolveWebShort(inp) {

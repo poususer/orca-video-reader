@@ -569,10 +569,14 @@ test('library: dynamic platform filter shows only present platforms and collapse
   await manyView.press({ type: 'IconButton', label: '收起更多平台' })
   assert.equal(manyView.find({ type: 'Button', text: 'TikTok' }), null)
 
-  // Return to all and open detail to check isolation hint in cleaned view
+  // Return to all and open detail to check cleaned view excludes comments without noisy banner
   await manyView.press({ type: 'Button', text: '全部' })
   await manyView.press({ type: 'ListItem', label: 'B站视频1' })
-  assert.ok(manyView.find({ type: 'Text', text: /已默认隔离评论与弹幕/ }))
+  assert.equal(manyView.find({ type: 'Text', text: /已默认隔离评论与弹幕/ }), null)
+  const cleanedMd = manyView.find({ type: 'Markdown' }) as any
+  assert.ok(cleanedMd)
+  assert.match(String(cleanedMd.props?.content ?? ''), /正文内容/)
+  assert.equal(String(cleanedMd.props?.content ?? '').includes('某条评论'), false)
   assert.deepEqual(manyView.errors, [])
   assert.deepEqual(manyView.warnings, [])
   await manyView.unmount()
@@ -585,4 +589,297 @@ test('i18n: zh and en dictionaries stay key-aligned and en uses English China Pl
   assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort())
   assert.equal(zh.chinaPlatformsLabel, '中国平台设置')
   assert.equal(en.chinaPlatformsLabel, 'China Platforms')
+})
+
+test('digest tab: prompt editor lives inline and distill status tip clears when switching documents', async () => {
+  const savedPatches: any[] = []
+  const docs: Record<string, any> = {
+    a: {
+      ok: true,
+      id: 'a',
+      title: '视频A',
+      author: 'UP-A',
+      sourceType: 'bilibili',
+      route: 'subtitle',
+      path: 'a.md',
+      sourceUrl: 'https://www.bilibili.com/video/BV1aaaa',
+      view: 'digest',
+      hasDigest: true,
+      totalLines: 4,
+      content: '## 核心结论\n\nA 结论',
+      cleanedContent: 'A 正文',
+      digestContent: '## 核心结论\n\nA 结论',
+      rawContent: '# A\nA 正文'
+    },
+    b: {
+      ok: true,
+      id: 'b',
+      title: '视频B',
+      author: 'UP-B',
+      sourceType: 'bilibili',
+      route: 'subtitle',
+      path: 'b.md',
+      sourceUrl: 'https://www.bilibili.com/video/BV1bbbb',
+      view: 'digest',
+      hasDigest: true,
+      totalLines: 4,
+      content: '## 核心结论\n\nB 结论',
+      cleanedContent: 'B 正文',
+      digestContent: '## 核心结论\n\nB 结论',
+      rawContent: '# B\nB 正文'
+    }
+  }
+  const host = mockHost({
+    requests: {
+      'status.get': () => ({
+        hasBiliCookie: true,
+        biliUname: 'tester',
+        biliMid: '1',
+        ffmpegReady: true,
+        ytDlpReady: true,
+        asrLocalReady: true,
+        asrCloudReady: false,
+        textlibRoot: '/tmp/tl',
+        itemCount: 2,
+        bridgeFallbackUrl: '',
+        defaultReaderPrompt: '默认提示词示例',
+        settings: {
+          uiLanguage: 'zh',
+          readMode: 'auto',
+          workerThresholdChars: 5000,
+          douyinMatchBilibili: true,
+          fetchComments: false,
+          fetchDanmaku: false,
+          asrMode: 'auto',
+          asrApiBase: 'https://api.siliconflow.cn/v1',
+          asrModel: 'FunAudioLLM/SenseVoiceSmall',
+          hasAsrApiKey: false,
+          readerMode: 'cli_agy',
+          readerModel: '',
+          readerCustomPrompt: ''
+        }
+      }),
+      'library.list': () => ({
+        items: [
+          { id: 'a', title: '视频A', author: 'UP-A', sourceType: 'bilibili', sourceUrl: 'https://www.bilibili.com/video/BV1aaaa', route: 'subtitle', wordCount: 500, ingestedAt: '2026-12-25T00:00:00Z', path: 'a.md', hasDigest: true },
+          { id: 'b', title: '视频B', author: 'UP-B', sourceType: 'bilibili', sourceUrl: 'https://www.bilibili.com/video/BV1bbbb', route: 'subtitle', wordCount: 500, ingestedAt: '2026-12-25T00:00:00Z', path: 'b.md', hasDigest: true }
+        ]
+      }),
+      'library.show': (input: any) => docs[input.ref],
+      'library.distill': () => ({ ok: true, provider: 'cli_agy', model: 'agy-default', chars: 321, message: 'ok' }),
+      'settings.update': (patch: any) => {
+        savedPatches.push(patch)
+        return {
+          ok: true,
+          settings: {
+            uiLanguage: 'zh',
+            readMode: 'auto',
+            workerThresholdChars: 5000,
+            douyinMatchBilibili: true,
+            fetchComments: false,
+            fetchDanmaku: false,
+            asrMode: 'auto',
+            asrApiBase: 'https://api.siliconflow.cn/v1',
+            asrModel: 'FunAudioLLM/SenseVoiceSmall',
+            hasAsrApiKey: false,
+            readerMode: 'cli_agy',
+            readerModel: '',
+            readerCustomPrompt: patch.readerCustomPrompt ?? ''
+          }
+        }
+      }
+    }
+  })
+
+  const view = await mount(panel, { host, persisted: { plugin: { tab: 'library' } } })
+  // Open doc A -> distill -> tip visible
+  await view.press({ type: 'ListItem', label: '视频A' })
+  await view.press({ type: 'Button', text: '重新提纯' })
+  assert.ok(view.find({ type: 'Text', text: /提纯完成.*321 字/ }))
+
+  // Inline custom prompt editor inside AI Digest tab
+  await view.press({ type: 'Button', text: '提示词' })
+  await view.type({ type: 'Textarea', label: '提纯提示词' }, '只输出三条核心结论')
+  await view.press({ type: 'Button', text: '保存' })
+  assert.equal(savedPatches[savedPatches.length - 1]?.readerCustomPrompt, '只输出三条核心结论')
+
+  // Return to list and open doc B -> doc A's distill tip MUST NOT leak to doc B!
+  await view.press({ type: 'Button', text: '← 返回列表' })
+  await view.press({ type: 'ListItem', label: '视频B' })
+  assert.equal(view.find({ type: 'Text', text: /提纯完成.*321 字/ }), null)
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  await view.unmount()
+})
+
+test('library tab: shows loading state before library.list resolves instead of flashing empty state, and decouples list from slow status.get', async () => {
+  // 1. Before library.list resolves (initial mount of panel component before setup fetches):
+  //    MUST show loading indicator + skeleton and MUST NOT flash "暂无匹配存档"
+  const initialHost = mockHost({})
+  const loadingView = await mount(panel.default, { host: initialHost, locale: 'zh-CN', persisted: { plugin: { tab: 'library' } } })
+  assert.ok(loadingView.find({ type: 'Spinner', label: /加载文本库/ }))
+  assert.ok(loadingView.find({ type: 'Skeleton' }))
+  assert.equal(loadingView.find({ type: 'EmptyState', label: '暂无匹配存档' }), null)
+  assert.deepEqual(loadingView.errors, [])
+  assert.deepEqual(loadingView.warnings, [])
+  await loadingView.unmount()
+
+  // 2. When library.list resolves faster than status.get, items render cleanly without errors
+  let listResolvedAt = 0
+  let statusResolvedAt = 0
+  const host = mockHost({
+    requests: {
+      'status.get': async () => {
+        await new Promise((r) => setTimeout(r, 40))
+        statusResolvedAt = Date.now()
+        return {
+          hasBiliCookie: false,
+          biliUname: '',
+          biliMid: '',
+          ffmpegReady: true,
+          ytDlpReady: true,
+          asrLocalReady: true,
+          asrCloudReady: false,
+          textlibRoot: '/tmp/tl',
+          itemCount: 1,
+          bridgeFallbackUrl: '',
+          settings: {
+            uiLanguage: 'zh',
+            readMode: 'auto',
+            workerThresholdChars: 5000,
+            douyinMatchBilibili: true,
+            fetchComments: false,
+            fetchDanmaku: false,
+            asrMode: 'auto',
+            asrApiBase: 'https://api.siliconflow.cn/v1',
+            asrModel: 'FunAudioLLM/SenseVoiceSmall',
+            hasAsrApiKey: false
+          }
+        }
+      },
+      'library.list': async () => {
+        listResolvedAt = Date.now()
+        return {
+          items: [
+            {
+              id: 'fast-1',
+              title: '秒出列表测试',
+              author: 'UP',
+              sourceType: 'bilibili',
+              sourceUrl: 'https://www.bilibili.com/video/BV1fast',
+              route: 'subtitle',
+              wordCount: 800,
+              ingestedAt: '2026-12-25T00:00:00Z',
+              path: 'fast-1.md',
+              hasDigest: false
+            }
+          ]
+        }
+      }
+    }
+  })
+
+  const view = await mount(panel, { host, locale: 'zh-CN', persisted: { plugin: { tab: 'library' } } })
+  assert.ok(listResolvedAt > 0 && statusResolvedAt >= listResolvedAt)
+  assert.equal(view.find({ type: 'Spinner', label: /加载文本库/ }), null)
+  assert.ok(view.find({ type: 'ListItem', label: '秒出列表测试' }))
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  await view.unmount()
+
+  // 3. When library.list resolves with 0 items, empty state is shown (and loading indicator disappears)
+  const emptyHost = mockHost({
+    requests: {
+      'status.get': () => ({
+        hasBiliCookie: false,
+        biliUname: '',
+        biliMid: '',
+        ffmpegReady: true,
+        ytDlpReady: true,
+        asrLocalReady: true,
+        asrCloudReady: false,
+        textlibRoot: '/tmp/tl',
+        itemCount: 0,
+        bridgeFallbackUrl: '',
+        settings: {
+          uiLanguage: 'zh',
+          readMode: 'auto',
+          workerThresholdChars: 5000,
+          douyinMatchBilibili: true,
+          fetchComments: false,
+          fetchDanmaku: false,
+          asrMode: 'auto',
+          asrApiBase: 'https://api.siliconflow.cn/v1',
+          asrModel: 'FunAudioLLM/SenseVoiceSmall',
+          hasAsrApiKey: false
+        }
+      }),
+      'library.list': () => ({ items: [] })
+    }
+  })
+  const emptyView = await mount(panel, { host: emptyHost, locale: 'zh-CN', persisted: { plugin: { tab: 'library' } } })
+  assert.equal(emptyView.find({ type: 'Spinner', label: /加载文本库/ }), null)
+  assert.ok(emptyView.find({ type: 'EmptyState', label: '暂无匹配存档' }))
+  assert.deepEqual(emptyView.errors, [])
+  assert.deepEqual(emptyView.warnings, [])
+  await emptyView.unmount()
+})
+
+test('settings tab: readMode toggles threshold input and direct-read risk warning, and reader off shows worker fallback hint', async () => {
+  const settingsState: any = {
+    uiLanguage: 'zh',
+    readMode: 'auto',
+    workerThresholdChars: 5000,
+    douyinMatchBilibili: true,
+    fetchComments: false,
+    fetchDanmaku: false,
+    asrMode: 'auto',
+    asrApiBase: 'https://api.siliconflow.cn/v1',
+    asrModel: 'FunAudioLLM/SenseVoiceSmall',
+    hasAsrApiKey: false,
+    readerMode: 'off',
+    readerModel: ''
+  }
+  const host = mockHost({
+    requests: {
+      'status.get': () => ({
+        hasBiliCookie: false,
+        biliUname: '',
+        biliMid: '',
+        ffmpegReady: true,
+        ytDlpReady: true,
+        asrLocalReady: true,
+        asrCloudReady: false,
+        textlibRoot: '/tmp/tl',
+        itemCount: 0,
+        bridgeFallbackUrl: '',
+        settings: { ...settingsState }
+      }),
+      'library.list': () => ({ items: [] }),
+      'settings.update': (patch: any) => {
+        Object.assign(settingsState, patch)
+        return { ok: true, settings: { ...settingsState } }
+      }
+    }
+  })
+
+  const view = await mount(panel, { host, persisted: { plugin: { tab: 'auth' } } })
+  // auto mode: threshold visible, no direct warning, reader off hint visible
+  assert.ok(view.find({ type: 'Input', label: '自动分流阈值（字）' }))
+  assert.equal(view.find({ type: 'Callout', text: /高权限主 Bot 直读提醒/ }), null)
+  assert.ok(view.find({ type: 'Text', text: /指引你的 Bot 派只读后台 Worker/ }))
+
+  // direct mode: threshold hidden, warning Callout visible
+  await view.select({ type: 'Select', label: '提纯策略' }, 'direct')
+  assert.equal(view.find({ type: 'Input', label: '自动分流阈值（字）' }), null)
+  assert.ok(view.find({ type: 'Callout', text: /高权限主 Bot 直读提醒/ }))
+
+  // worker mode: threshold hidden, warning Callout hidden
+  await view.select({ type: 'Select', label: '提纯策略' }, 'worker')
+  assert.equal(view.find({ type: 'Input', label: '自动分流阈值（字）' }), null)
+  assert.equal(view.find({ type: 'Callout', text: /高权限主 Bot 直读提醒/ }), null)
+
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  await view.unmount()
 })

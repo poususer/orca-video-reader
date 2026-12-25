@@ -6,6 +6,7 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { assertPublicUrl, isPrivateIp } from "../core/net.js";
+import { ASR_OVERLAP_SECONDS, dedupeAsrOverlap, inferAsrLanguage, planAsrSegments } from "./asr.js";
 import { findBinaryInPath, probeCached } from "./probe.js";
 
 const execFileAsync = promisify(execFile);
@@ -235,7 +236,16 @@ export async function fetchViaYtDlp(rawSource, opts = {}) {
     env: { ...process.env },
   };
 
+  const emitProgress = (stage, percent, detail = "") => {
+    try {
+      opts.onProgress?.({ stage, percent, detail });
+    } catch {
+      // ignore
+    }
+  };
+
   // Step 1: Fetch metadata JSON
+  emitProgress("metadata", 12, "正在获取视频信息…");
   const { stdout: jsonOut } = await execFileAsync(
     ytDlpBin,
     ["--dump-single-json", "--no-playlist", "--skip-download", "--no-warnings", "--", url],
@@ -272,6 +282,7 @@ export async function fetchViaYtDlp(rawSource, opts = {}) {
 
     // Step 2: Try platform subtitles first (0 video download, 0 ASR cost)
     if (subPick && /^[A-Za-z0-9][A-Za-z0-9._-]{0,23}$/.test(subPick.lang)) {
+      emitProgress("subtitle", 30, `正在拉取平台字幕（${subPick.lang}）…`);
       const subArgs = [
         "--no-playlist",
         "--skip-download",
@@ -312,6 +323,7 @@ export async function fetchViaYtDlp(rawSource, opts = {}) {
 
     // Step 3: Extract audio track and run dual-mode ASR (16kHz mono WAV chunks via ffmpeg)
     if (opts.asrService && typeof opts.asrService.recognize === "function" && opts.ffmpegService) {
+      emitProgress("download", 38, "正在提取音轨…");
       const audioArgs = [
         "--no-playlist",
         "--no-warnings",
@@ -336,43 +348,61 @@ export async function fetchViaYtDlp(rawSource, opts = {}) {
         const audioPath = path.join(tmpDir, audioFile);
         const chunkSec = Math.max(30, Number(opts.asrChunkSeconds) || 120);
         const maxSec = Math.max(chunkSec, Number(opts.maxAsrSeconds) || 3600);
+        const targetSec = durationSec > 0 ? Math.min(durationSec, maxSec) : maxSec;
+        const segments = planAsrSegments(targetSec, chunkSec, ASR_OVERLAP_SECONDS);
+        const estSegs = Math.max(1, segments.length);
         const chunkDir = path.join(tmpDir, "chunks");
         fs.mkdirSync(chunkDir, { recursive: true });
-        await opts.ffmpegService.run(
-          [
-            "-y",
-            "-i",
-            audioPath,
-            "-t",
-            String(maxSec),
-            "-vn",
-            "-ac",
-            "1",
-            "-ar",
-            "16000",
-            "-f",
-            "segment",
-            "-segment_time",
-            String(chunkSec),
-            "-c:a",
-            "pcm_s16le",
-            path.join(chunkDir, "chunk_%03d.wav"),
-          ],
-          { timeoutMs: 180_000 }
-        );
-        const chunks = fs
-          .readdirSync(chunkDir)
-          .filter((f) => f.endsWith(".wav"))
-          .sort();
         const parts = [];
         let lastEngine = "auto";
-        for (let i = 0; i < chunks.length; i++) {
-          const buf = fs.readFileSync(path.join(chunkDir, chunks[i]));
-          const res = await opts.asrService.recognize(buf, { filename: chunks[i] });
+        let prevRawText = "";
+        let segIdx = 0;
+        const langHint = inferAsrLanguage({ platform: meta.platform, title, desc });
+        for (const { start, segLen, end } of segments) {
+          const outWav = path.join(chunkDir, `chunk_${String(segIdx).padStart(3, "0")}.wav`);
+          const pct = Math.min(85, Math.round(48 + (segIdx / estSegs) * 37));
+          emitProgress("asr", pct, `正在语音转写：第 ${segIdx + 1} / ${estSegs} 段（${formatStamp(start)}–${formatStamp(end)}）…`);
+          try {
+            await opts.ffmpegService.run(
+              [
+                "-y",
+                "-ss",
+                String(start),
+                "-i",
+                audioPath,
+                "-t",
+                String(segLen),
+                "-vn",
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-c:a",
+                "pcm_s16le",
+                outWav,
+              ],
+              { timeoutMs: 120_000 }
+            );
+          } catch {
+            if (durationSec <= 0 && segIdx > 0) break;
+            throw new Error(`FFmpeg 切分第 ${segIdx + 1} 段音频失败`);
+          }
+          if (!fs.existsSync(outWav)) break;
+          const buf = fs.readFileSync(outWav);
+          if (buf.length <= 1024 && segIdx > 0) break;
+          segIdx++;
+          const res = await opts.asrService.recognize(buf, { filename: path.basename(outWav), language: langHint });
           if (res?.engine) lastEngine = res.engine;
           const t = String(res?.text || "").trim();
-          if (t) parts.push(`[${formatStamp(i * chunkSec)}] ${t}`);
+          if (t) {
+            const stitched = prevRawText ? dedupeAsrOverlap(prevRawText, t) : t;
+            prevRawText = t;
+            if (stitched) parts.push(`[${formatStamp(start)}] ${stitched}`);
+          } else {
+            prevRawText = "";
+          }
         }
+        emitProgress("asr", 86, `语音转写完成（${segIdx} 段）`);
         const asrText = parts.join("\n").trim();
         if (asrText) {
           return {
@@ -380,7 +410,7 @@ export async function fetchViaYtDlp(rawSource, opts = {}) {
             route: "asr",
             transcriptSource: `yt-dlp:asr:${lastEngine}`,
             text: asrText,
-            language: "auto",
+            language: langHint === "auto" ? null : langHint,
             limitations: ["正文由音频语音识别（ASR）生成，专有名词可能存在少量同音误差"],
           };
         }
