@@ -6,7 +6,7 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { assertPublicUrl, isPrivateIp } from "../core/net.js";
-import { ASR_OVERLAP_SECONDS, dedupeAsrOverlap } from "./asr.js";
+import { ASR_OVERLAP_SECONDS, dedupeAsrOverlap, inferAsrLanguage, planAsrSegments } from "./asr.js";
 import { findBinaryInPath, probeCached } from "./probe.js";
 
 const execFileAsync = promisify(execFile);
@@ -349,22 +349,19 @@ export async function fetchViaYtDlp(rawSource, opts = {}) {
         const chunkSec = Math.max(30, Number(opts.asrChunkSeconds) || 120);
         const maxSec = Math.max(chunkSec, Number(opts.maxAsrSeconds) || 3600);
         const targetSec = durationSec > 0 ? Math.min(durationSec, maxSec) : maxSec;
-        const estSegs = Math.max(1, Math.ceil(targetSec / chunkSec));
+        const segments = planAsrSegments(targetSec, chunkSec, ASR_OVERLAP_SECONDS);
+        const estSegs = Math.max(1, segments.length);
         const chunkDir = path.join(tmpDir, "chunks");
         fs.mkdirSync(chunkDir, { recursive: true });
         const parts = [];
         let lastEngine = "auto";
         let prevRawText = "";
         let segIdx = 0;
-        const langHint = /[\u3040-\u30ff]/.test(title) ? "ja" : /[\uac00-\ud7af]/.test(title) ? "ko" : "auto";
-        for (let start = 0; start < targetSec; start += chunkSec) {
-          const remain = Math.ceil(targetSec - start);
-          if (remain < 1) break;
-          const isLast = start + chunkSec >= targetSec;
-          const segLen = isLast ? remain : Math.min(chunkSec + ASR_OVERLAP_SECONDS, remain);
+        const langHint = inferAsrLanguage({ platform: meta.platform, title, desc });
+        for (const { start, segLen, end } of segments) {
           const outWav = path.join(chunkDir, `chunk_${String(segIdx).padStart(3, "0")}.wav`);
           const pct = Math.min(85, Math.round(48 + (segIdx / estSegs) * 37));
-          emitProgress("asr", pct, `正在语音转写：第 ${segIdx + 1} / ${estSegs} 段（${formatStamp(start)}）…`);
+          emitProgress("asr", pct, `正在语音转写：第 ${segIdx + 1} / ${estSegs} 段（${formatStamp(start)}–${formatStamp(end)}）…`);
           try {
             await opts.ffmpegService.run(
               [
@@ -400,7 +397,7 @@ export async function fetchViaYtDlp(rawSource, opts = {}) {
           if (t) {
             const stitched = prevRawText ? dedupeAsrOverlap(prevRawText, t) : t;
             prevRawText = t;
-            parts.push(`[${formatStamp(start)}] ${stitched}`);
+            if (stitched) parts.push(`[${formatStamp(start)}] ${stitched}`);
           } else {
             prevRawText = "";
           }
@@ -413,7 +410,7 @@ export async function fetchViaYtDlp(rawSource, opts = {}) {
             route: "asr",
             transcriptSource: `yt-dlp:asr:${lastEngine}`,
             text: asrText,
-            language: "auto",
+            language: langHint === "auto" ? null : langHint,
             limitations: ["正文由音频语音识别（ASR）生成，专有名词可能存在少量同音误差"],
           };
         }

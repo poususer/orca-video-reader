@@ -36,14 +36,44 @@ export function inferAsrLanguage({ platform = "", title = "", desc = "" } = {}) 
   if (/[\u3040-\u30ff]/.test(sample)) return "ja";
   if (/[\uac00-\ud7af]/.test(sample)) return "ko";
   const hasCjk = /[\u4e00-\u9fff]/.test(sample);
-  const p = String(platform || "").toLowerCase();
-  if (hasCjk && (p === "bilibili" || p === "douyin" || p === "xiaohongshu" || p === "weibo")) {
+  const p = String(platform || "").trim().toLowerCase();
+  if (
+    hasCjk &&
+    (p === "bilibili" ||
+      p === "b站" ||
+      p === "douyin" ||
+      p === "抖音" ||
+      p === "xiaohongshu" ||
+      p === "小红书" ||
+      p === "weibo" ||
+      p === "微博")
+  ) {
     return "zh";
   }
   return "auto";
 }
 
 export const ASR_OVERLAP_SECONDS = 5;
+
+/**
+ * Plans overlapped ASR chunks and stops once a chunk already reaches `targetSec`,
+ * preventing pure-overlap tail chunks when remainder <= overlapSeconds (e.g. 125s -> [0, 125]).
+ */
+export function planAsrSegments(targetSec, chunkSeconds = 120, overlapSeconds = ASR_OVERLAP_SECONDS) {
+  const total = Math.ceil(Number(targetSec) || 0);
+  const step = Math.max(1, Math.floor(Number(chunkSeconds) || 120));
+  const overlap = Math.max(0, Math.floor(Number(overlapSeconds) || 0));
+  if (total < 1) return [];
+  const segments = [];
+  for (let start = 0; start < total; start += step) {
+    const remain = total - start;
+    const segLen = Math.min(step + overlap, remain);
+    const end = start + segLen;
+    segments.push({ start, segLen, end });
+    if (end >= total) break;
+  }
+  return segments;
+}
 
 const OVERLAP_STRIP_RE = /[\s\p{P}\p{S}]/u;
 
@@ -114,7 +144,7 @@ export function dedupeAsrOverlap(prevText, nextText, { maxWindow = 90 } = {}) {
   const rawPos = nHead.rawIndex[cutNormLen - 1];
   if (rawPos === undefined) return next;
   const trimmed = next.slice(rawPos + 1).replace(/^[\s，。！？；：、,.!?;:]+/, "").trim();
-  return trimmed || next;
+  return trimmed;
 }
 
 export function pluginVenvPythonPath(dataRoot = "") {

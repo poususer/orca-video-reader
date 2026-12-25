@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cleanAsrTranscriptText, dedupeAsrOverlap, inferAsrLanguage, inferAsrProvider, listAsrModels, recognizeViaCloud } from "../src/runtime/asr.js";
+import { cleanAsrTranscriptText, dedupeAsrOverlap, inferAsrLanguage, inferAsrProvider, listAsrModels, planAsrSegments, recognizeViaCloud } from "../src/runtime/asr.js";
 
 const FAKE_WAV = Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(60, 1)]);
 
@@ -145,14 +145,36 @@ test("cleanAsrTranscriptText strips SenseVoice event emojis and tags without har
   assert.equal(cleaned, "阿里白嫖教程来了 支持PING、ECHO和PX过期。直接看分！");
 });
 
-test("inferAsrLanguage picks zh for Chinese Bilibili/Douyin videos and respects Japanese/Korean/English", () => {
+test("inferAsrLanguage picks zh for Chinese platforms and respects desc-only Japanese/Korean", () => {
   assert.equal(inferAsrLanguage({ platform: "bilibili", title: "不同的 harness 上的 deepseek 差多少" }), "zh");
   assert.equal(inferAsrLanguage({ platform: "douyin", title: "SQLite 实战调优" }), "zh");
+  assert.equal(inferAsrLanguage({ platform: "抖音", title: "SQLite 实战调优" }), "zh");
+  assert.equal(inferAsrLanguage({ platform: "xiaohongshu", title: "前端组件设计复盘" }), "zh");
+  assert.equal(inferAsrLanguage({ platform: "weibo", title: "大模型评测报告" }), "zh");
   assert.equal(inferAsrLanguage({ platform: "bilibili", title: "日本語テスト動画" }), "ja");
+  assert.equal(inferAsrLanguage({ platform: "youtube", title: "Vlog 12", desc: "東京でラーメンを食べた" }), "ja");
+  assert.equal(inferAsrLanguage({ platform: "youtube", title: "Vlog 12", desc: "서울 여행 브이로그" }), "ko");
   assert.equal(inferAsrLanguage({ platform: "youtube", title: "Me at the zoo" }), "auto");
 });
 
-test("dedupeAsrOverlap removes exact and fuzzy overlapped boundary phrases without cutting unrelated text", () => {
+test("planAsrSegments avoids redundant pure-overlap tail chunk when remainder <= overlap", () => {
+  assert.deepEqual(planAsrSegments(125, 120, 5), [{ start: 0, segLen: 125, end: 125 }]);
+  assert.deepEqual(planAsrSegments(126, 120, 5), [
+    { start: 0, segLen: 125, end: 125 },
+    { start: 120, segLen: 6, end: 126 },
+  ]);
+  assert.deepEqual(planAsrSegments(245, 120, 5), [
+    { start: 0, segLen: 125, end: 125 },
+    { start: 120, segLen: 125, end: 245 },
+  ]);
+  assert.deepEqual(planAsrSegments(246, 120, 5), [
+    { start: 0, segLen: 125, end: 125 },
+    { start: 120, segLen: 125, end: 245 },
+    { start: 240, segLen: 6, end: 246 },
+  ]);
+});
+
+test("dedupeAsrOverlap removes exact, fuzzy, and full-tail overlapped boundary phrases without cutting unrelated text", () => {
   // Exact overlap with punctuation drift
   assert.equal(
     dedupeAsrOverlap("第一段前面说完了，然后我们看一下任务二，迷你Redis服务器。", "然后我们看一下任务二迷你Redis服务器，在6379端口启动。"),
@@ -162,6 +184,11 @@ test("dedupeAsrOverlap removes exact and fuzzy overlapped boundary phrases witho
   assert.equal(
     dedupeAsrOverlap("六家合计花费二十七块七毛二，两题综合总榜排名如下。", "两题综合总办排名如下，第一名是坤口。"),
     "第一名是坤口。"
+  );
+  // Full tail containment returns empty string instead of duplicating
+  assert.equal(
+    dedupeAsrOverlap("前面总结完了，最后五秒大家记得三连支持一下。", "最后五秒大家记得三连支持一下。"),
+    ""
   );
   // Unrelated chunks stay completely untouched
   assert.equal(

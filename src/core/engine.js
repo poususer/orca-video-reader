@@ -5,7 +5,7 @@ import { inflateRawSync } from "node:zlib";
 import { cacheKey } from "./cache.js";
 import { assertPublicUrl, fetchGuarded } from "./net.js";
 import { createTextLib } from "./textlib.js";
-import { ASR_OVERLAP_SECONDS, dedupeAsrOverlap } from "../runtime/asr.js";
+import { ASR_OVERLAP_SECONDS, dedupeAsrOverlap, inferAsrLanguage, planAsrSegments } from "../runtime/asr.js";
 
 export const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
@@ -1165,18 +1165,10 @@ export function createEngine({ ctx, cache, fetchImpl }) {
       }
     }
 
-    const sampleTitle = `${String(meta.title || "")} ${String(meta.desc || "").slice(0, 240)}`;
     const inferredLang =
       options.language ||
       c.asrLanguage ||
-      (/[\u3040-\u30ff]/.test(sampleTitle)
-        ? "ja"
-        : /[\uac00-\ud7af]/.test(sampleTitle)
-          ? "ko"
-          : /[\u4e00-\u9fff]/.test(sampleTitle) &&
-              (inp.kind === "bilibili" || meta.platform === "bilibili" || meta.platform === "抖音" || meta.platform === "douyin")
-            ? "zh"
-            : "auto");
+      inferAsrLanguage({ platform: meta.platform || inp.kind, title: meta.title, desc: meta.desc });
 
     const recognizeChunk = async (wavBuf) => {
       let lastErr = null;
@@ -1224,20 +1216,16 @@ export function createEngine({ ctx, cache, fetchImpl }) {
     let totalSegs = 0;
     let lastChunkErr = null;
     let prevRawText = "";
-    const estTotalSegs = Math.max(1, Math.ceil(targetSec / chunkSeconds));
-    for (let start = 0; start < targetSec; start += chunkSeconds) {
+    const segments = planAsrSegments(targetSec, chunkSeconds, ASR_OVERLAP_SECONDS);
+    const estTotalSegs = Math.max(1, segments.length);
+    for (const { start, segLen, end } of segments) {
       options.signal?.throwIfAborted?.();
-      const remain = Math.ceil(targetSec - start);
-      if (remain < 1) break;
-      const stepLen = Math.min(chunkSeconds, remain);
-      const isLast = start + chunkSeconds >= targetSec;
-      const segLen = isLast ? remain : Math.min(chunkSeconds + ASR_OVERLAP_SECONDS, remain);
       const segIdx = totalSegs + 1;
       const pct = Math.min(85, Math.round(45 + ((segIdx - 1) / estTotalSegs) * 40));
       emitProgress(
         "asr",
         pct,
-        `正在语音转写：第 ${segIdx} / ${estTotalSegs} 段（${formatSecStamp(start)}–${formatSecStamp(start + stepLen)}）…`
+        `正在语音转写：第 ${segIdx} / ${estTotalSegs} 段（${formatSecStamp(start)}–${formatSecStamp(end)}）…`
       );
       let wav;
       try {
@@ -1259,7 +1247,7 @@ export function createEngine({ ctx, cache, fetchImpl }) {
         okCount++;
         const stitched = prevRawText ? dedupeAsrOverlap(prevRawText, res.text) : res.text;
         prevRawText = res.text;
-        segTexts.push(`[${formatSecStamp(start)}] ${stitched}`);
+        if (stitched) segTexts.push(`[${formatSecStamp(start)}] ${stitched}`);
       } else {
         failCount++;
         lastChunkErr = res.err;
