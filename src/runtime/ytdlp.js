@@ -3,38 +3,28 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { assertPublicUrl, isPrivateIp } from "../core/net.js";
+import { findBinaryInPath, probeCached } from "./probe.js";
 
 const execFileAsync = promisify(execFile);
 
 export function detectYtDlp(explicitPath = "") {
-  const candidates = [
-    explicitPath,
-    process.env.YTDLP_PATH || "",
-    "/opt/homebrew/bin/yt-dlp",
-    "/usr/local/bin/yt-dlp",
-    "/usr/bin/yt-dlp",
-    path.join(os.homedir(), ".local", "bin", "yt-dlp"),
-    path.join(os.homedir(), "AppData", "Local", "Programs", "Python", "Python313", "Scripts", "yt-dlp.exe"),
-    path.join(os.homedir(), "AppData", "Local", "Programs", "Python", "Python312", "Scripts", "yt-dlp.exe"),
-    path.join(os.homedir(), "AppData", "Local", "Programs", "Python", "Python311", "Scripts", "yt-dlp.exe"),
-  ].filter(Boolean);
-
-  for (const c of candidates) {
-    if (fs.existsSync(c)) return c;
-  }
-
-  try {
-    const cmd = process.platform === "win32" ? "where" : "which";
-    const out = execFileSync(cmd, ["yt-dlp"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5000 });
-    const first = out.split(/\r?\n/).map((s) => s.trim()).find(Boolean);
-    if (first && fs.existsSync(first)) return first;
-  } catch {
-    // ignore
-  }
-  return "";
+  return probeCached(`ytdlp:${explicitPath}:${process.env.YTDLP_PATH || ""}`, () => {
+    const extraPaths = [
+      explicitPath,
+      process.env.YTDLP_PATH || "",
+      "/opt/homebrew/bin/yt-dlp",
+      "/usr/local/bin/yt-dlp",
+      "/usr/bin/yt-dlp",
+      path.join(os.homedir(), ".local", "bin", "yt-dlp"),
+      path.join(os.homedir(), "AppData", "Local", "Programs", "Python", "Python313", "Scripts", "yt-dlp.exe"),
+      path.join(os.homedir(), "AppData", "Local", "Programs", "Python", "Python312", "Scripts", "yt-dlp.exe"),
+      path.join(os.homedir(), "AppData", "Local", "Programs", "Python", "Python311", "Scripts", "yt-dlp.exe"),
+    ].filter(Boolean);
+    return findBinaryInPath("yt-dlp", { extraPaths });
+  });
 }
 
 export function extractHttpUrl(source) {

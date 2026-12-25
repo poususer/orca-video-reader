@@ -4,9 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { listPythonCandidates, pluginVenvPythonPath } from "./asr.js";
+import { findBinaryInPath, invalidateProbeCache, probeCached } from "./probe.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -34,31 +35,17 @@ const MODEL_BASES = [
 ];
 
 export function detectOrcaCli(explicitPath = "") {
-  const candidates = [
-    explicitPath,
-    process.env.ORCA_CLI || "",
-    path.join(os.homedir(), "AppData", "Local", "Programs", "orca", "resources", "bin", "orca.exe"),
-    "/Applications/Orca.app/Contents/Resources/bin/orca",
-    "/usr/local/bin/orca",
-    "/opt/homebrew/bin/orca",
-  ].filter(Boolean);
-
-  for (const c of candidates) {
-    if (fs.existsSync(c)) return c;
-  }
-
-  try {
-    const cmd = process.platform === "win32" ? "where" : "which";
-    const out = execFileSync(cmd, ["orca"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5000 });
-    const lines = out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-    const preferred =
-      (process.platform === "win32" ? lines.find((l) => /\.exe$/i.test(l) && fs.existsSync(l)) : null) ||
-      lines.find((l) => fs.existsSync(l));
-    if (preferred) return preferred;
-  } catch {
-    // ignore
-  }
-  return "orca";
+  return probeCached(`orca:${explicitPath}:${process.env.ORCA_CLI || ""}`, () => {
+    const extraPaths = [
+      explicitPath,
+      process.env.ORCA_CLI || "",
+      path.join(os.homedir(), "AppData", "Local", "Programs", "orca", "resources", "bin", "orca.exe"),
+      "/Applications/Orca.app/Contents/Resources/bin/orca",
+      "/usr/local/bin/orca",
+      "/opt/homebrew/bin/orca",
+    ].filter(Boolean);
+    return findBinaryInPath("orca", { extraPaths }) || "orca";
+  });
 }
 
 export function buildMcpConfigInfo(pluginRoot) {
@@ -366,6 +353,9 @@ export async function installLocalAsr({
   } catch (e) {
     return { ok: false, message: e?.message || "下载离线模型失败" };
   }
+
+  invalidateProbeCache("python");
+  invalidateProbeCache("sherpa");
 
   return {
     ok: true,

@@ -5,6 +5,7 @@ import { randomBytes } from "node:crypto";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
+import { findBinariesInPath, probeCached } from "./probe.js";
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -21,70 +22,90 @@ export function pluginVenvPythonPath(dataRoot = "") {
 }
 
 export function listPythonCandidates(explicitPython = "", dataRoot = "") {
-  const defaultVenvPy = pluginVenvPythonPath(path.join(os.homedir(), ".video-understand-mcp"));
-  const customVenvPy = dataRoot ? pluginVenvPythonPath(dataRoot) : "";
-  const staticCandidates = [
-    explicitPython,
-    process.env.ASR_PYTHON_PATH || "",
-    customVenvPy,
-    defaultVenvPy,
-    "/opt/homebrew/bin/python3",
-    "/usr/local/bin/python3",
-    "/usr/bin/python3",
-    path.join(os.homedir(), "AppData", "Local", "Programs", "Python", "Python313", "python.exe"),
-    path.join(os.homedir(), "AppData", "Local", "Programs", "Python", "Python312", "python.exe"),
-    path.join(os.homedir(), "AppData", "Local", "Programs", "Python", "Python311", "python.exe"),
-    path.join(os.homedir(), "AppData", "Roaming", "uv", "venv", "Scripts", "python.exe"),
-  ].filter(Boolean);
+  const cacheKey = `python:${explicitPython}:${dataRoot}:${process.env.ASR_PYTHON_PATH || ""}`;
+  return probeCached(cacheKey, () => {
+    const defaultVenvPy = pluginVenvPythonPath(path.join(os.homedir(), ".video-understand-mcp"));
+    const customVenvPy = dataRoot ? pluginVenvPythonPath(dataRoot) : "";
+    const staticCandidates = [
+      explicitPython,
+      process.env.ASR_PYTHON_PATH || "",
+      customVenvPy,
+      defaultVenvPy,
+      "/opt/homebrew/bin/python3",
+      "/usr/local/bin/python3",
+      "/usr/bin/python3",
+      path.join(os.homedir(), "AppData", "Local", "Programs", "Python", "Python313", "python.exe"),
+      path.join(os.homedir(), "AppData", "Local", "Programs", "Python", "Python312", "python.exe"),
+      path.join(os.homedir(), "AppData", "Local", "Programs", "Python", "Python311", "python.exe"),
+      path.join(os.homedir(), "AppData", "Roaming", "uv", "venv", "Scripts", "python.exe"),
+    ].filter(Boolean);
 
-  const seen = new Set();
-  const out = [];
-  const pushIfValid = (p) => {
-    const norm = String(p || "").trim();
-    if (!norm || seen.has(norm)) return;
-    if (/WindowsApps[\\/]python/i.test(norm)) return;
-    if (fs.existsSync(norm)) {
-      seen.add(norm);
-      out.push(norm);
-    }
-  };
-
-  for (const c of staticCandidates) pushIfValid(c);
-
-  const cmd = process.platform === "win32" ? "where" : "which";
-  const bins = process.platform === "win32" ? ["python", "python3"] : ["python3", "python"];
-  for (const bin of bins) {
-    try {
-      const stdout = execFileSync(cmd, [bin], {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-        timeout: 5000,
-        windowsHide: true,
-      });
-      for (const line of stdout.split(/\r?\n/)) {
-        pushIfValid(line);
+    const notWindowsApps = (p) => !/WindowsApps[\\/]python/i.test(p);
+    const isWin = process.platform === "win32";
+    const bins = isWin ? ["python", "python3"] : ["python3", "python"];
+    const seen = new Set();
+    const out = [];
+    const pushAll = (arr) => {
+      for (const p of arr) {
+        const key = isWin ? p.toLowerCase() : p;
+        if (!seen.has(key)) {
+          seen.add(key);
+          out.push(p);
+        }
       }
-    } catch {
-      // ignore
+    };
+    pushAll(findBinariesInPath(bins[0], { extraPaths: staticCandidates, allowShellShim: false, filter: notWindowsApps }));
+    pushAll(findBinariesInPath(bins[1], { allowShellShim: false, filter: notWindowsApps }));
+    return out;
+  });
+}
+
+function hasSherpaSitePackages(pyPath) {
+  try {
+    const dir = path.dirname(pyPath);
+    const base = path.dirname(dir);
+    if (process.platform === "win32") {
+      if (fs.existsSync(path.join(base, "Lib", "site-packages", "sherpa_onnx"))) return true;
+      if (fs.existsSync(path.join(dir, "Lib", "site-packages", "sherpa_onnx"))) return true;
+      return false;
     }
+    const libDir = path.join(base, "lib");
+    if (fs.existsSync(libDir)) {
+      for (const ent of fs.readdirSync(libDir)) {
+        if (ent.startsWith("python") && fs.existsSync(path.join(libDir, ent, "site-packages", "sherpa_onnx"))) {
+          return true;
+        }
+      }
+    }
+  } catch {
+    // ignore
   }
-  return out;
+  return false;
 }
 
 export function detectPythonWithSherpa(explicitPython = "", dataRoot = "") {
-  for (const py of listPythonCandidates(explicitPython, dataRoot)) {
-    try {
-      execFileSync(py, ["-c", "import sherpa_onnx"], {
-        stdio: "ignore",
-        timeout: 8000,
-        windowsHide: true,
-      });
-      return py;
-    } catch {
-      // try next
+  const cacheKey = `sherpa:${explicitPython}:${dataRoot}:${process.env.ASR_PYTHON_PATH || ""}`;
+  return probeCached(cacheKey, () => {
+    const candidates = listPythonCandidates(explicitPython, dataRoot);
+    // Fast-path: check site-packages/sherpa_onnx directly (0 subprocesses!)
+    for (const py of candidates) {
+      if (hasSherpaSitePackages(py)) return py;
     }
-  }
-  return "";
+    // Fallback: only spawn subprocess if explicitPython was passed or site-packages layout is non-standard (e.g. conda/editable)
+    if (explicitPython && candidates.includes(explicitPython)) {
+      try {
+        execFileSync(explicitPython, ["-c", "import sherpa_onnx"], {
+          stdio: "ignore",
+          timeout: 8000,
+          windowsHide: true,
+        });
+        return explicitPython;
+      } catch {
+        // ignore
+      }
+    }
+    return "";
+  });
 }
 
 export function detectSenseVoiceModelDir(dataRoot, explicitDir = "") {
@@ -296,6 +317,7 @@ async function recognizeViaLocal(wavBuf, pythonBin, modelDir) {
       timeout: 300_000,
       maxBuffer: 16 * 1024 * 1024,
       windowsHide: true,
+      env: { ...process.env, PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" },
     });
     const parsed = JSON.parse(String(stdout || "{}").trim());
     return { text: String(parsed?.text || "").trim(), engine: "local:sense-voice-int8" };
@@ -375,7 +397,12 @@ export function createAsrService({ dataRoot, getSettings, pythonPath = "", model
     throw new Error("未配置云端 ASR Key，且本机离线 SenseVoice 模型未就绪");
   }
 
-  return { recognize, status };
+  function invalidate() {
+    cachedPython = null;
+    cachedModelDir = null;
+  }
+
+  return { recognize, status, invalidate };
 }
 
 function presetAsrModelsFor(provider, apiBase = "") {

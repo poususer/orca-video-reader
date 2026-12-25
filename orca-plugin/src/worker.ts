@@ -7,19 +7,33 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import QRCode from 'qrcode'
 import { createStandaloneRuntime } from '../../src/runtime/standalone-ctx.js'
 import { clearBiliSession, createBiliQrLogin, pollBiliQrLogin } from '../../src/runtime/bili-auth.js'
-import { buildMcpConfigInfo, installLocalAsr, listOrcaBots, registerMcpToAllBots, registerMcpToOrcaBot, unregisterMcpFromOrcaBot } from '../../src/runtime/setup.js'
+import {
+  buildMcpConfigInfo,
+  installLocalAsr,
+  listOrcaBots,
+  registerMcpToAllBots,
+  registerMcpToOrcaBot,
+  unregisterMcpFromOrcaBot
+} from '../../src/runtime/setup.js'
 import { sanitizeUntrusted, scanInjection } from '../../src/core/guard.js'
-import type { LibraryItemSummary, StatusOutput } from './protocol'
+import type { LibraryItemSummary, OrcaBotSummary, StatusOutput } from './protocol'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const PLUGIN_ROOT = path.resolve(__dirname, '..', '..')
+const MCP_CONFIG_INFO = buildMcpConfigInfo(PLUGIN_ROOT)
+const BOTS_CACHE_TTL_MS = 15_000
 
 let activeQrServer: { server: http.Server; timer: NodeJS.Timeout } | null = null
 
 function closeQrServer() {
   if (!activeQrServer) return
   clearTimeout(activeQrServer.timer)
-  try { activeQrServer.server.close() } catch {}
+  try {
+    activeQrServer.server.closeAllConnections?.()
+    activeQrServer.server.close()
+  } catch {
+    // ignore
+  }
   activeQrServer = null
 }
 
@@ -82,10 +96,13 @@ async function startEphemeralQrPage(svgMarkup: string): Promise<string> {
 }
 
 let cachedRuntime: ReturnType<typeof createStandaloneRuntime> | null = null
+let cachedRuntimeKey = ''
 
 function getRuntime() {
-  if (!cachedRuntime) {
+  const key = `${process.env.VIDEO_UNDERSTAND_DATA_DIR || ''}|${process.env.TEXTLIB_ROOT || ''}`
+  if (!cachedRuntime || cachedRuntimeKey !== key) {
     cachedRuntime = createStandaloneRuntime()
+    cachedRuntimeKey = key
   }
   return cachedRuntime
 }
@@ -111,12 +128,57 @@ export default function activate(orca: OrcaWorkerApi): void {
     message: ''
   }
 
+  let botsCache: { items: OrcaBotSummary[]; expiresAt: number } | null = null
+  let botsInFlight: Promise<OrcaBotSummary[]> | null = null
+
+  async function getBotsCached(): Promise<OrcaBotSummary[]> {
+    const now = Date.now()
+    if (botsCache && now < botsCache.expiresAt) return botsCache.items
+    if (!botsInFlight) {
+      botsInFlight = listOrcaBots()
+        .then((items) => {
+          botsCache = { items, expiresAt: Date.now() + BOTS_CACHE_TTL_MS }
+          return items
+        })
+        .finally(() => {
+          botsInFlight = null
+        })
+    }
+    return botsInFlight
+  }
+
+  function invalidateBotsCache() {
+    botsCache = null
+  }
+
+  let digestDirCache: { dir: string; mtimeMs: number; set: Set<string> } = {
+    dir: '',
+    mtimeMs: -1,
+    set: new Set()
+  }
+
+  function getDigestSet(textlibRoot: string): Set<string> {
+    const digestDir = path.join(textlibRoot, 'digests')
+    try {
+      const st = fs.statSync(digestDir)
+      if (digestDirCache.dir === digestDir && digestDirCache.mtimeMs === st.mtimeMs) {
+        return digestDirCache.set
+      }
+      const next = new Set<string>()
+      for (const f of fs.readdirSync(digestDir)) {
+        if (f.endsWith('.digest.md')) next.add(f.slice(0, -'.digest.md'.length))
+      }
+      digestDirCache = { dir: digestDir, mtimeMs: st.mtimeMs, set: next }
+      return next
+    } catch {
+      return new Set()
+    }
+  }
+
   orca.panels.handle('status.get', async (): Promise<StatusOutput> => {
     const rt = getRuntime()
     const st = rt.status()
-    const count = Number(st.engine?.textlib?.items ?? 0)
-    const mcpInfo = buildMcpConfigInfo(PLUGIN_ROOT)
-    const bots = await listOrcaBots()
+    const bots = await getBotsCached()
     return {
       hasBiliCookie: Boolean(st.hasBiliCookie),
       biliUname: String(st.biliAccount?.uname || ''),
@@ -128,9 +190,9 @@ export default function activate(orca: OrcaWorkerApi): void {
       asrInstallState,
       readerClis: st.readerClis as StatusOutput['readerClis'],
       textlibRoot: String(st.textlibRoot || ''),
-      itemCount: count,
+      itemCount: Number(st.engine?.textlib?.items ?? 0),
       bridgeFallbackUrl: String(st.bridgeFallbackUrl || ''),
-      mcp: { ...mcpInfo, bots },
+      mcp: { ...MCP_CONFIG_INFO, bots },
       settings: st.settings as StatusOutput['settings']
     }
   })
@@ -147,8 +209,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     try {
       const rt = getRuntime()
       const r = await rt.understand(target, { forceAsr: forceAsr === true })
-      const st = rt.status()
-      orca.panels.post('library.changed', { itemCount: Number(st.engine?.textlib?.items ?? 0) })
+      orca.panels.post('library.changed', { itemCount: rt.textlib.count() })
       return {
         ok: true,
         via: r.via,
@@ -170,33 +231,20 @@ export default function activate(orca: OrcaWorkerApi): void {
     const rt = getRuntime()
     const query = String(input?.query || '').trim()
     const platform = String(input?.platform || 'all').trim().toLowerCase()
-    const limit = Math.min(Math.max(Number(input?.limit) || 200, 1), 500)
-    let rows = query ? rt.textlib.find(query, { limit: 500 }) || [] : rt.textlib.list({ limit: 500 }) || []
+    const limit = Math.min(Math.max(Number(input?.limit) || 200, 1), 1000)
+    let rows = query ? rt.textlib.find(query, { limit: 1000 }) || [] : rt.textlib.list({ limit: 1000 }) || []
     if (platform && platform !== 'all') {
       rows = rows.filter((row: Record<string, any>) => {
         const raw = String(row.source_type || row.sourceType || '').trim().toLowerCase()
-        const normalized = !raw || raw === '-' || raw === 'unknown' ? 'other' : raw
-        return normalized === platform
+        return (!raw || raw === '-' || raw === 'unknown' ? 'other' : raw) === platform
       })
     }
-    const digestSet = new Set<string>()
-    try {
-      const digestDir = path.join(rt.status().textlibRoot, 'digests')
-      if (fs.existsSync(digestDir)) {
-        for (const f of fs.readdirSync(digestDir)) {
-          if (f.endsWith('.digest.md')) digestSet.add(f.slice(0, -'.digest.md'.length))
-        }
-      }
-    } catch {
-      // ignore
-    }
+    const digestSet = getDigestSet(rt.textlibRoot)
     return {
-      items: rows
-        .slice(0, limit)
-        .map((row: Record<string, any>) => {
-          const safeId = String(row.id || '').replace(/[^A-Za-z0-9._-]/g, '-')
-          return mapSummary(row, digestSet.has(safeId))
-        })
+      items: rows.slice(0, limit).map((row: Record<string, any>) => {
+        const safeId = String(row.id || '').replace(/[^A-Za-z0-9._-]/g, '-')
+        return mapSummary(row, digestSet.has(safeId))
+      })
     }
   })
 
@@ -224,7 +272,6 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     const digest = rt.getDigest(found.entry.id)
     const rawContent = String(found.text || '')
-    // Match MCP textlib_show(view="cleaned") and quarantined reader: exclude high-risk comments & danmaku by default.
     const cleanedSan = sanitizeUntrusted(
       rt.cleanMarkdown(rawContent, found.entry.source_type, { include: ['description'] })
     )
@@ -269,8 +316,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const rt = getRuntime()
     const out = rt.textlib.remove(String(ref || '').trim(), { reason: 'orca_panel_remove' })
     if (!out?.ok) return { ok: false, message: out?.message || '移入回收站失败' }
-    const st = rt.status()
-    orca.panels.post('library.changed', { itemCount: Number(st.engine?.textlib?.items ?? 0) })
+    orca.panels.post('library.changed', { itemCount: rt.textlib.count() })
     return { ok: true, message: `已将 ${out.id} 移入回收站` }
   })
 
@@ -278,8 +324,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     try {
       const rt = getRuntime()
       const out = await rt.distill(String(ref || '').trim())
-      const st = rt.status()
-      orca.panels.post('library.changed', { itemCount: Number(st.engine?.textlib?.items ?? 0) })
+      digestDirCache.mtimeMs = -1
+      orca.panels.post('library.changed', { itemCount: rt.textlib.count() })
       return {
         ok: true,
         provider: out.provider,
@@ -300,12 +346,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       if (input?.readerApiKey) patch.readerApiKey = input.readerApiKey
       if (typeof input?.readerReuseAsrKey === 'boolean') patch.readerReuseAsrKey = input.readerReuseAsrKey
       const res = await rt.listReaderModels({ mode: input?.mode, settingsPatch: patch })
-      return {
-        ok: true,
-        source: res.source,
-        models: res.models,
-        message: `已获取 ${res.models.length} 个模型`
-      }
+      return { ok: true, source: res.source, models: res.models, message: `已获取 ${res.models.length} 个模型` }
     } catch (e: any) {
       return { ok: false, models: [], message: e?.message || '获取模型列表失败' }
     }
@@ -319,12 +360,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         asrApiBase: input?.asrApiBase,
         asrApiKey: input?.asrApiKey
       })
-      return {
-        ok: true,
-        source: res.source,
-        models: res.models,
-        message: `已获取 ${res.models.length} 个模型`
-      }
+      return { ok: true, source: res.source, models: res.models, message: `已获取 ${res.models.length} 个模型` }
     } catch (e: any) {
       return { ok: false, models: [], message: e?.message || '获取语音模型列表失败' }
     }
@@ -333,8 +369,6 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('bili.qrStart', async () => {
     try {
       const qr = await createBiliQrLogin()
-      // Never write files inside PLUGIN_ROOT (which triggers Orca dev auto-reload and fails on read-only installs).
-      // Render inline UTF-8 block QR + ephemeral local loopback HD SVG page instead.
       const qrAscii = renderHalfBlockQr(qr.url, 1)
       const qrSvg = await QRCode.toString(qr.url, { type: 'svg', margin: 2, width: 260 })
       const qrPageUrl = await startEphemeralQrPage(qrSvg).catch(() => '')
@@ -350,6 +384,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (res.status === 'confirmed') {
       closeQrServer()
       orca.panels.post('auth.changed', { loggedIn: true, uname: String(res.uname || '') })
+    } else if (res.status === 'expired') {
+      closeQrServer()
     }
     return {
       status: res.status as 'waiting' | 'scanned' | 'confirmed' | 'expired' | 'error',
@@ -368,17 +404,23 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   orca.panels.handle('mcp.registerBot', async ({ botName }) => {
-    return registerMcpToOrcaBot(String(botName || '').trim(), PLUGIN_ROOT)
+    const res = await registerMcpToOrcaBot(String(botName || '').trim(), PLUGIN_ROOT)
+    invalidateBotsCache()
+    return res
   })
 
   orca.panels.handle('mcp.unregisterBot', async ({ botName, toolName }) => {
-    return unregisterMcpFromOrcaBot(String(botName || '').trim(), {
+    const res = await unregisterMcpFromOrcaBot(String(botName || '').trim(), {
       toolName: toolName ? String(toolName).trim() : undefined
     })
+    invalidateBotsCache()
+    return res
   })
 
   orca.panels.handle('mcp.registerAllBots', async ({ botNames }) => {
-    return registerMcpToAllBots(Array.isArray(botNames) ? botNames : [], PLUGIN_ROOT)
+    const res = await registerMcpToAllBots(Array.isArray(botNames) ? botNames : [], PLUGIN_ROOT)
+    invalidateBotsCache()
+    return res
   })
 
   orca.panels.handle('asr.installLocal', async () => {
@@ -386,24 +428,25 @@ export default function activate(orca: OrcaWorkerApi): void {
       return { ok: true, status: 'running' as const, message: asrInstallState.message || '正在后台安装本机离线模型…' }
     }
     const rt = getRuntime()
-    const st = rt.status()
     asrInstallState = { status: 'running', message: '已在后台启动安装（约 1–3 分钟），完成后将自动刷新状态' }
-    void installLocalAsr({ dataRoot: st.dataRoot })
+    void installLocalAsr({ dataRoot: rt.dataRoot })
       .then((res) => {
         if (res.ok) {
-          cachedRuntime = null
+          rt.invalidateProbes()
           asrInstallState = { status: 'done', message: String(res.message || '本机离线语音模型已就绪') }
         } else {
           asrInstallState = { status: 'error', message: String(res.message || '安装失败') }
         }
-        const nextRt = getRuntime()
-        const nextCount = Number(nextRt.status().engine?.textlib?.items ?? 0)
-        orca.panels.post('library.changed', { itemCount: nextCount })
+        orca.panels.post('library.changed', { itemCount: rt.textlib.count() })
       })
       .catch((e: any) => {
         asrInstallState = { status: 'error', message: e?.message || '安装过程异常中止' }
-        orca.panels.post('library.changed', { itemCount: Number(st.engine?.textlib?.items ?? 0) })
+        orca.panels.post('library.changed', { itemCount: rt.textlib.count() })
       })
     return { ok: true, status: 'running' as const, message: asrInstallState.message }
   })
+}
+
+export function deactivate(): void {
+  closeQrServer()
 }

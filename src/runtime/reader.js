@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { neutralizeInline, sanitizeUntrusted, wrapUntrusted } from "../core/guard.js";
+import { findBinaryInPath, probeCached } from "./probe.js";
 
 export const READER_MODES = ["off", "cli_codex", "cli_agy", "cli_claude", "http"];
 
@@ -52,70 +53,41 @@ const READER_SYSTEM_PROMPT = [
   "3. Respond in the primary language of the video transcript (Chinese for Chinese videos, English for English videos).",
 ].join("\n");
 
-function findCliBinary(name, extraPaths = [], { allowShellShim = true } = {}) {
-  const isWin = process.platform === "win32";
-  const candidates = [];
-  for (const p of extraPaths) {
-    if (p && fs.existsSync(p)) candidates.push(p);
-  }
-  try {
-    const out = execFileSync(isWin ? "where" : "which", [name], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 3000,
-    });
-    for (const line of String(out || "").split(/\r?\n/)) {
-      const p = line.trim();
-      if (p && fs.existsSync(p)) candidates.push(p);
-    }
-  } catch {
-    // not on PATH
-  }
-  if (!candidates.length) return null;
-  // On Windows prefer .exe over .cmd/.bat, and avoid .ps1 shims.
-  // When allowShellShim is false (e.g. untrusted prompt passed in CLI args), strictly require a native .exe binary.
-  if (isWin) {
-    const exe = candidates.find((p) => /\.exe$/i.test(p));
-    if (exe) return exe;
-    if (!allowShellShim) return null;
-    const cmd = candidates.find((p) => /\.(cmd|bat)$/i.test(p));
-    if (cmd) return cmd;
-    const nonPs1 = candidates.find((p) => !/\.ps1$/i.test(p));
-    if (nonPs1) return nonPs1;
-  }
-  return candidates[0];
-}
-
 export function detectReaderClis() {
-  const home = os.homedir();
-  const appData = process.env.APPDATA || path.join(home, "AppData", "Roaming");
-  const localAppData = process.env.LOCALAPPDATA || path.join(home, "AppData", "Local");
-  const isWin = process.platform === "win32";
+  return probeCached("reader-clis", () => {
+    const home = os.homedir();
+    const appData = process.env.APPDATA || path.join(home, "AppData", "Roaming");
+    const localAppData = process.env.LOCALAPPDATA || path.join(home, "AppData", "Local");
+    const isWin = process.platform === "win32";
 
-  const codex = findCliBinary("codex", isWin ? [path.join(appData, "npm", "codex.cmd")] : ["/opt/homebrew/bin/codex", "/usr/local/bin/codex"]);
-  // Strictly disallow .cmd/.bat shims for agy on Windows because --print passes untrusted text in argv
-  const agy = findCliBinary(
-    "agy",
-    isWin
-      ? [
-          path.join(localAppData, "Microsoft", "WinGet", "Links", "agy.exe"),
-          path.join(localAppData, "Programs", "Antigravity", "agy.exe"),
-        ]
-      : ["/opt/homebrew/bin/agy", "/usr/local/bin/agy"],
-    { allowShellShim: false }
-  );
-  const claude = findCliBinary(
-    "claude",
-    isWin
-      ? [path.join(home, ".local", "bin", "claude.exe"), path.join(appData, "npm", "claude.cmd")]
-      : [path.join(home, ".local", "bin", "claude"), "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
-  );
+    const codex =
+      findBinaryInPath("codex", {
+        extraPaths: isWin ? [path.join(appData, "npm", "codex.cmd")] : ["/opt/homebrew/bin/codex", "/usr/local/bin/codex"],
+      }) || null;
+    // Strictly disallow .cmd/.bat shims for agy on Windows because --print passes untrusted text in argv
+    const agy =
+      findBinaryInPath("agy", {
+        extraPaths: isWin
+          ? [
+              path.join(localAppData, "Microsoft", "WinGet", "Links", "agy.exe"),
+              path.join(localAppData, "Programs", "Antigravity", "agy.exe"),
+            ]
+          : ["/opt/homebrew/bin/agy", "/usr/local/bin/agy"],
+        allowShellShim: false,
+      }) || null;
+    const claude =
+      findBinaryInPath("claude", {
+        extraPaths: isWin
+          ? [path.join(home, ".local", "bin", "claude.exe"), path.join(appData, "npm", "claude.cmd")]
+          : [path.join(home, ".local", "bin", "claude"), "/opt/homebrew/bin/claude", "/usr/local/bin/claude"],
+      }) || null;
 
-  return {
-    codex: { ready: Boolean(codex), path: codex },
-    agy: { ready: Boolean(agy), path: agy },
-    claude: { ready: Boolean(claude), path: claude },
-  };
+    return {
+      codex: { ready: Boolean(codex), path: codex },
+      agy: { ready: Boolean(agy), path: agy },
+      claude: { ready: Boolean(claude), path: claude },
+    };
+  });
 }
 
 export function resolveHttpReaderConfig(settings = {}) {

@@ -174,6 +174,7 @@ const DICT = {
     btnRedistill: '重新提纯',
     btnDistilling: '提纯中…',
     readerSavedTip: '已保存 · 阅读脑配置已更新',
+    btnShowMore: (n: number) => `展开其余 ${n} 条`,
   },
   en: {
     subtitle: 'Turn videos into a searchable local note library',
@@ -337,6 +338,7 @@ const DICT = {
     btnRedistill: 'Re-distill',
     btnDistilling: 'Distilling…',
     readerSavedTip: 'Saved · Reader updated',
+    btnShowMore: (n: number) => `Show ${n} more`,
   },
 } as const
 

@@ -1,6 +1,6 @@
 {
   "name": "video-understand-mcp",
-  "version": "0.4.8",
+  "version": "0.5.0",
   "description": "Video Reader for Orca & MCP: read YouTube, X, TikTok, Bilibili, Douyin & 1000+ video sites into a searchable local note library with dual-mode ASR and prompt-injection defense.",
   "type": "module",
   "license": "MIT",

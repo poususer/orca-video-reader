@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 const execFileAsync = promisify(execFile);
 import { fileURLToPath } from "node:url";
@@ -22,6 +22,7 @@ import {
   saveUserSettings,
   toPublicSettings,
 } from "./cleaner.js";
+import { findBinaryInPath, invalidateProbeCache, probeCached } from "./probe.js";
 import { detectYtDlp, extractHttpUrl, fetchViaYtDlp, isBiliOrDouyinSource } from "./ytdlp.js";
 import { detectReaderClis, listReaderModels, runQuarantinedReader } from "./reader.js";
 
@@ -51,62 +52,54 @@ export function loadDotEnv(envPath = path.join(REPO_ROOT, ".env")) {
 }
 
 export function detectFfmpeg(explicitPath = "") {
-  const candidates = [
-    explicitPath,
-    process.env.FFMPEG_PATH || "",
-    "/opt/homebrew/bin/ffmpeg",
-    "/usr/local/bin/ffmpeg",
-    "/usr/bin/ffmpeg",
-  ];
+  return probeCached(`ffmpeg:${explicitPath}:${process.env.FFMPEG_PATH || ""}`, () => {
+    const extraPaths = [
+      explicitPath,
+      process.env.FFMPEG_PATH || "",
+      "/opt/homebrew/bin/ffmpeg",
+      "/usr/local/bin/ffmpeg",
+      "/usr/bin/ffmpeg",
+    ];
 
-  if (process.platform === "win32") {
-    const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
-    const programData = process.env.ProgramData || "C:\\ProgramData";
-    candidates.push(
-      path.join(localAppData, "Microsoft", "WinGet", "Links", "ffmpeg.exe"),
-      path.join(os.homedir(), "scoop", "shims", "ffmpeg.exe"),
-      path.join(programData, "chocolatey", "bin", "ffmpeg.exe"),
-      "C:\\ffmpeg\\bin\\ffmpeg.exe"
-    );
-    const wingetPkgs = path.join(localAppData, "Microsoft", "WinGet", "Packages");
-    try {
-      if (fs.existsSync(wingetPkgs)) {
-        for (const pkg of fs.readdirSync(wingetPkgs)) {
-          if (!/ffmpeg/i.test(pkg)) continue;
-          const pkgDir = path.join(wingetPkgs, pkg);
-          try {
-            for (const sub of fs.readdirSync(pkgDir)) {
-              const bin = path.join(pkgDir, sub, "bin", "ffmpeg.exe");
-              if (fs.existsSync(bin)) candidates.push(bin);
+    if (process.platform === "win32") {
+      const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
+      const programData = process.env.ProgramData || "C:\\ProgramData";
+      extraPaths.push(
+        path.join(localAppData, "Microsoft", "WinGet", "Links", "ffmpeg.exe"),
+        path.join(os.homedir(), "scoop", "shims", "ffmpeg.exe"),
+        path.join(programData, "chocolatey", "bin", "ffmpeg.exe"),
+        "C:\\ffmpeg\\bin\\ffmpeg.exe"
+      );
+    }
+
+    const direct = findBinaryInPath("ffmpeg", { extraPaths: extraPaths.filter(Boolean) });
+    if (direct) return direct;
+
+    // Fallback: scan WinGet Packages only if not already in Links/PATH
+    if (process.platform === "win32") {
+      const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
+      const wingetPkgs = path.join(localAppData, "Microsoft", "WinGet", "Packages");
+      try {
+        if (fs.existsSync(wingetPkgs)) {
+          for (const pkg of fs.readdirSync(wingetPkgs)) {
+            if (!/ffmpeg/i.test(pkg)) continue;
+            const pkgDir = path.join(wingetPkgs, pkg);
+            try {
+              for (const sub of fs.readdirSync(pkgDir)) {
+                const bin = path.join(pkgDir, sub, "bin", "ffmpeg.exe");
+                if (fs.existsSync(bin)) return bin;
+              }
+            } catch {
+              // ignore
             }
-          } catch {
-            // ignore
           }
         }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
     }
-  }
-
-  for (const c of candidates.filter(Boolean)) {
-    if (fs.existsSync(c)) return c;
-  }
-
-  try {
-    const cmd = process.platform === "win32" ? "where" : "which";
-    const out = execFileSync(cmd, ["ffmpeg"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 5000,
-      windowsHide: true,
-    });
-    const first = out.split(/\r?\n/).map((s) => s.trim()).find(Boolean);
-    if (first && fs.existsSync(first)) return first;
-  } catch {
-    // ignore
-  }
-  return "";
+    return "";
+  });
 }
 
 export function isLocalSource(source) {
@@ -232,12 +225,23 @@ export function createStandaloneRuntime(overrides = {}) {
 
   function findArchiveForUrl(sourceUrl, title = "") {
     try {
+      if (sourceUrl) {
+        const direct = engine.textlib.show(sourceUrl);
+        if (direct) {
+          return {
+            id: direct.entry.id,
+            title: direct.entry.title,
+            path: direct.path,
+            relative: direct.entry.path,
+            wordCount: direct.entry.word_count || 0,
+          };
+        }
+      }
       const queries = [sourceUrl, title].filter(Boolean);
       for (const q of queries) {
         const hits = engine.textlib.find(q, { limit: 3 });
         if (hits && hits.length > 0) {
-          const hit = hits[0];
-          const found = engine.textlib.show(hit.id);
+          const found = engine.textlib.show(hits[0].id);
           if (found) {
             return {
               id: found.entry.id,
@@ -465,7 +469,13 @@ export function createStandaloneRuntime(overrides = {}) {
     engine,
     asr: asrService,
     textlib: engine.textlib,
+    dataRoot,
+    textlibRoot,
     sessionPath,
+    invalidateProbes: () => {
+      invalidateProbeCache();
+      asrService.invalidate?.();
+    },
     getSettings: () => toPublicSettings(loadUserSettings(dataRoot)),
     updateSettings: (patch) => toPublicSettings(saveUserSettings(dataRoot, patch)),
     getDigest: (id) => loadDigest(textlibRoot, id),

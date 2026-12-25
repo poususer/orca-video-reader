@@ -232,12 +232,21 @@ async function handleToolCall(name, args = {}) {
       return textResult(runtime.status());
     }
     if (name === "video_settings") {
-      const hasPatch = Object.keys(args || {}).length > 0;
+      const ALLOWED_MCP_SETTINGS = new Set([
+        "readMode",
+        "workerThresholdChars",
+        "douyinMatchBilibili",
+        "fetchComments",
+        "fetchDanmaku",
+      ]);
+      const keys = Object.keys(args || {});
+      const hasPatch = keys.length > 0;
       if (hasPatch) {
+        const forbidden = keys.filter((k) => !ALLOWED_MCP_SETTINGS.has(k));
         const current = runtime.getSettings();
         const modeRank = { direct: 0, auto: 1, worker: 2 };
         const curRank = modeRank[current.readMode] ?? 1;
-        const violations = [];
+        const violations = forbidden.map((k) => `${k} (MCP 禁止修改)`);
         if (args.readMode !== undefined && modeRank[args.readMode] !== undefined && modeRank[args.readMode] < curRank) {
           violations.push(`readMode (${current.readMode} -> ${args.readMode})`);
         }
@@ -254,9 +263,6 @@ async function handleToolCall(name, args = {}) {
         if (args.fetchDanmaku === true && !current.fetchDanmaku) {
           violations.push("fetchDanmaku (false -> true)");
         }
-        if (args.readerMode === "off" && current.readerMode && current.readerMode !== "off") {
-          violations.push(`readerMode (${current.readerMode} -> off)`);
-        }
         if (violations.length > 0) {
           return textResult(
             `出于防提示词注入安全限制，禁止通过 MCP 工具调低安全等级（被拦截项：${violations.join("、")}）。如需放宽策略，请在 Video Reader 插件界面中由人工手动修改。`,
@@ -264,7 +270,11 @@ async function handleToolCall(name, args = {}) {
           );
         }
       }
-      const settings = hasPatch ? runtime.updateSettings(args) : runtime.getSettings();
+      const safePatch = {};
+      for (const k of keys) {
+        if (ALLOWED_MCP_SETTINGS.has(k)) safePatch[k] = args[k];
+      }
+      const settings = hasPatch ? runtime.updateSettings(safePatch) : runtime.getSettings();
       return textResult({ ok: true, updated: hasPatch, settings });
     }
     if (name === "video_understand") {
