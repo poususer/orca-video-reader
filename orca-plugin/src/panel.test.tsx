@@ -569,10 +569,14 @@ test('library: dynamic platform filter shows only present platforms and collapse
   await manyView.press({ type: 'IconButton', label: '收起更多平台' })
   assert.equal(manyView.find({ type: 'Button', text: 'TikTok' }), null)
 
-  // Return to all and open detail to check isolation hint in cleaned view
+  // Return to all and open detail to check cleaned view excludes comments without noisy banner
   await manyView.press({ type: 'Button', text: '全部' })
   await manyView.press({ type: 'ListItem', label: 'B站视频1' })
-  assert.ok(manyView.find({ type: 'Text', text: /已默认隔离评论与弹幕/ }))
+  assert.equal(manyView.find({ type: 'Text', text: /已默认隔离评论与弹幕/ }), null)
+  const cleanedMd = manyView.find({ type: 'Markdown' }) as any
+  assert.ok(cleanedMd)
+  assert.match(String(cleanedMd.props?.content ?? ''), /正文内容/)
+  assert.equal(String(cleanedMd.props?.content ?? '').includes('某条评论'), false)
   assert.deepEqual(manyView.errors, [])
   assert.deepEqual(manyView.warnings, [])
   await manyView.unmount()

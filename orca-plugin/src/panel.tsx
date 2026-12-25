@@ -1005,122 +1005,144 @@ export default function Panel() {
                   ) : null}
                   <Tabs label="View" value={preview.view} onChange={(v) => switchPreviewView(v as PreviewView)}>
                     <Tab value="raw" label={m.viewRaw}>
-                      <Box paddingY="xs">
-                        <Box padding="md" radius="md" border background="card" maxHeight={460} scroll="y">
-                          <CodeView code={preview.rawContent} language="markdown" wrap />
-                        </Box>
+                      <Box padding="md" radius="lg" border background="card" maxHeight={460} scroll="y">
+                        <CodeView code={preview.rawContent} language="markdown" wrap />
                       </Box>
                     </Tab>
                     <Tab value="cleaned" label={m.viewCleaned}>
-                      <Box paddingY="xs">
-                        <Stack gap="xs">
-                          {/(?:^|\n)(?:##\s*(?:高赞评论|热门弹幕)|###\s*精选热评|热评[：:])/m.test(preview.rawContent) ? (
-                            <Text size="xs" muted>{m.cleanedIsolatedNote}</Text>
-                          ) : null}
-                          <Box padding="md" radius="md" border background="card" maxHeight={460} scroll="y">
-                            <Markdown content={preview.cleanedContent} />
-                          </Box>
-                        </Stack>
+                      <Box padding="md" radius="lg" border background="card" maxHeight={460} scroll="y">
+                        <Markdown content={preview.cleanedContent} />
                       </Box>
                     </Tab>
                     <Tab value="digest" label={preview.hasDigest ? m.viewDigestDone : m.viewDigest}>
-                      <Box paddingY="xs">
-                        <Stack gap="xs">
-                          {(() => {
-                            const activeTip = read(distillTipAtom)?.id === preview.id ? read(distillTipAtom) : null
-                            const isDistillingThis = read(distillingIdAtom) === preview.id
-                            const promptOpen = read(promptEditorOpenAtom)
-                            return (
+                      {(() => {
+                        const activeTip = read(distillTipAtom)?.id === preview.id ? read(distillTipAtom) : null
+                        const isDistillingThis = read(distillingIdAtom) === preview.id
+                        const promptOpen = read(promptEditorOpenAtom)
+                        const hasReader = f.readerMode !== 'off'
+                        return (
+                          <Box radius="lg" border background="card">
+                            {hasReader ? (
                               <>
-                                {f.readerMode !== 'off' ? (
-                                  <Row justify="between" align="center" gap="xs" wrap>
+                                <Box paddingX="md" paddingY="xs">
+                                  <Row justify="between" align="center" gap="xs">
+                                    {isDistillingThis ? (
+                                      <Spinner label={m.btnDistilling} />
+                                    ) : (
+                                      <Text size="xs" muted={!f.readerCustomPrompt} tone={f.readerCustomPrompt ? 'accent' : 'neutral'} truncate>
+                                        {f.readerCustomPrompt ? m.digestHeaderCustom : m.digestHeaderDefault}
+                                      </Text>
+                                    )}
                                     <Row gap="xs" align="center">
                                       <Button
                                         size="xs"
-                                        variant={preview.hasDigest ? 'outline' : 'solid'}
-                                        tone={preview.hasDigest ? 'neutral' : 'accent'}
-                                        icon="lightbulb"
-                                        disabled={Boolean(read(distillingIdAtom))}
-                                        onPress={() => void runDistillCurrent()}
-                                      >
-                                        {isDistillingThis ? m.btnDistilling : preview.hasDigest ? m.btnRedistill : m.btnDistillNow}
-                                      </Button>
-                                      <Button
-                                        size="xs"
-                                        variant={promptOpen ? 'outline' : 'ghost'}
-                                        tone={f.readerCustomPrompt ? 'accent' : 'neutral'}
+                                        variant="ghost"
+                                        tone={promptOpen || f.readerCustomPrompt ? 'accent' : 'neutral'}
                                         icon="edit"
                                         onPress={() => {
                                           set(promptTipAtom, '')
                                           set(promptEditorOpenAtom, !promptOpen)
                                         }}
                                       >
-                                        {f.readerCustomPrompt ? m.customPromptActive : m.customPromptTitle}
+                                        {m.customPromptTitle}
                                       </Button>
+                                      {preview.hasDigest ? (
+                                        <Button
+                                          size="xs"
+                                          variant="ghost"
+                                          tone="neutral"
+                                          icon="refresh"
+                                          disabled={Boolean(read(distillingIdAtom))}
+                                          onPress={() => void runDistillCurrent()}
+                                        >
+                                          {isDistillingThis ? m.btnDistilling : m.btnRedistill}
+                                        </Button>
+                                      ) : null}
                                     </Row>
-                                    {isDistillingThis ? (
-                                      <Spinner label={m.btnDistilling} />
-                                    ) : activeTip ? (
-                                      <Text size="xs" tone={activeTip.ok ? 'success' : 'danger'}>{activeTip.text}</Text>
-                                    ) : null}
                                   </Row>
+                                </Box>
+                                <Separator />
+                                {activeTip ? (
+                                  <>
+                                    <Box paddingX="md" paddingY="xs" background={activeTip.ok ? 'success' : 'danger'}>
+                                      <Text size="xs" tone={activeTip.ok ? 'success' : 'danger'}>{activeTip.text}</Text>
+                                    </Box>
+                                    <Separator />
+                                  </>
                                 ) : null}
-                                {f.readerMode !== 'off' && promptOpen ? (
-                                  <Box padding="sm" radius="md" border background="card">
-                                    <Stack gap="xs">
-                                      <Text size="xs" muted>{m.customPromptDesc}</Text>
-                                      <Textarea
-                                        label={m.customPromptLabel}
-                                        labelHidden
-                                        rows={4}
-                                        placeholder={st?.defaultReaderPrompt || ''}
-                                        value={f.readerCustomPrompt}
-                                        onChange={(v) => patchForm({ readerCustomPrompt: v })}
-                                      />
-                                      <Row justify="between" align="center" gap="xs">
-                                        <Row gap="xs" align="center">
-                                          <Button
-                                            size="xs"
-                                            variant="outline"
-                                            icon="check"
-                                            onPress={async () => {
-                                              await saveReadSettings({ readerCustomPrompt: read(formAtom).readerCustomPrompt })
-                                              set(promptTipAtom, m.promptSavedTip)
-                                            }}
-                                          >
-                                            {m.btnSaveSettings}
-                                          </Button>
-                                          {f.readerCustomPrompt ? (
+                                {promptOpen ? (
+                                  <>
+                                    <Box padding="md" background="muted">
+                                      <Stack gap="xs">
+                                        <Text size="xs" muted>{m.customPromptDesc}</Text>
+                                        <Textarea
+                                          label={m.customPromptLabel}
+                                          labelHidden
+                                          rows={4}
+                                          placeholder={st?.defaultReaderPrompt || ''}
+                                          value={f.readerCustomPrompt}
+                                          onChange={(v) => patchForm({ readerCustomPrompt: v })}
+                                        />
+                                        <Row justify="between" align="center" gap="xs">
+                                          <Row gap="xs" align="center">
                                             <Button
                                               size="xs"
-                                              variant="ghost"
+                                              variant="solid"
+                                              tone="accent"
+                                              icon="check"
                                               onPress={async () => {
-                                                patchForm({ readerCustomPrompt: '' })
-                                                await saveReadSettings({ readerCustomPrompt: '' })
+                                                await saveReadSettings({ readerCustomPrompt: read(formAtom).readerCustomPrompt })
                                                 set(promptTipAtom, m.promptSavedTip)
                                               }}
                                             >
-                                              {m.btnResetPrompt}
+                                              {m.btnSaveSettings}
                                             </Button>
-                                          ) : null}
+                                            {f.readerCustomPrompt ? (
+                                              <Button
+                                                size="xs"
+                                                variant="ghost"
+                                                onPress={async () => {
+                                                  patchForm({ readerCustomPrompt: '' })
+                                                  await saveReadSettings({ readerCustomPrompt: '' })
+                                                  set(promptTipAtom, m.promptSavedTip)
+                                                }}
+                                              >
+                                                {m.btnResetPrompt}
+                                              </Button>
+                                            ) : null}
+                                          </Row>
+                                          {read(promptTipAtom) ? <Text size="xs" tone="success">{read(promptTipAtom)}</Text> : null}
                                         </Row>
-                                        {read(promptTipAtom) ? <Text size="xs" tone="success">{read(promptTipAtom)}</Text> : null}
-                                      </Row>
-                                    </Stack>
-                                  </Box>
+                                      </Stack>
+                                    </Box>
+                                    <Separator />
+                                  </>
                                 ) : null}
-                                <Box padding="md" radius="md" border background="card" maxHeight={460} scroll="y">
-                                  {preview.hasDigest && preview.digestContent ? (
-                                    <Markdown content={preview.digestContent} />
-                                  ) : (
-                                    <EmptyState icon="lightbulb" title={m.noDigestTitle} description={m.noDigestDesc} />
-                                  )}
-                                </Box>
                               </>
-                            )
-                          })()}
-                        </Stack>
-                      </Box>
+                            ) : null}
+                            <Box padding="md" maxHeight={460} scroll="y">
+                              {preview.hasDigest && preview.digestContent ? (
+                                <Markdown content={preview.digestContent} />
+                              ) : (
+                                <EmptyState icon="lightbulb" title={m.noDigestTitle} description={hasReader ? m.noDigestDescReader : m.noDigestDesc}>
+                                  {hasReader ? (
+                                    <Button
+                                      size="sm"
+                                      variant="solid"
+                                      tone="accent"
+                                      icon="lightbulb"
+                                      disabled={Boolean(read(distillingIdAtom))}
+                                      onPress={() => void runDistillCurrent()}
+                                    >
+                                      {isDistillingThis ? m.btnDistilling : m.btnDistillNow}
+                                    </Button>
+                                  ) : null}
+                                </EmptyState>
+                              )}
+                            </Box>
+                          </Box>
+                        )
+                      })()}
                     </Tab>
                   </Tabs>
                   <Row justify="start">
