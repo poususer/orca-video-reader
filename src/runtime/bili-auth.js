@@ -2,6 +2,7 @@ import dns from "node:dns";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { atomicWriteJson, createStatCache } from "../core/fs-util.js";
 
 try {
   dns.setDefaultResultOrder("ipv4first");
@@ -11,6 +12,8 @@ try {
 
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+const sessionCache = createStatCache({ maxEntries: 16, statTtlMs: 100 });
 
 async function fetchBiliJson(url, headers = {}, retries = 2) {
   let lastErr;
@@ -36,35 +39,38 @@ export function defaultBiliSessionPath(dataRoot = "") {
 
 export function loadSavedBiliSession(sessionPath = defaultBiliSessionPath()) {
   try {
-    if (!fs.existsSync(sessionPath)) return null;
-    const raw = JSON.parse(fs.readFileSync(sessionPath, "utf8"));
-    if (!raw || typeof raw.cookie !== "string" || !raw.cookie.trim()) return null;
-    return {
-      cookie: raw.cookie.trim(),
-      mid: raw.mid || null,
-      uname: raw.uname || "",
-      updatedAt: raw.updatedAt || null,
-    };
+    const hit = sessionCache.get(sessionPath, (filePath) => {
+      const raw = JSON.parse(fs.readFileSync(filePath, "utf8"));
+      if (!raw || typeof raw.cookie !== "string" || !raw.cookie.trim()) return null;
+      return {
+        cookie: raw.cookie.trim(),
+        mid: raw.mid || null,
+        uname: raw.uname || "",
+        updatedAt: raw.updatedAt || null,
+      };
+    });
+    return hit.exists && hit.value ? { ...hit.value } : null;
   } catch {
     return null;
   }
 }
 
 export function saveBiliSession(session, sessionPath = defaultBiliSessionPath()) {
-  fs.mkdirSync(path.dirname(sessionPath), { recursive: true });
   const payload = {
     cookie: String(session.cookie || "").trim(),
     mid: session.mid || null,
     uname: String(session.uname || ""),
     updatedAt: new Date().toISOString(),
   };
-  fs.writeFileSync(sessionPath, JSON.stringify(payload, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
+  atomicWriteJson(sessionPath, payload, { pretty: true, trailingNewline: true, mode: 0o600 });
+  sessionCache.prime(sessionPath, payload.cookie ? payload : null);
   return { mid: payload.mid, uname: payload.uname, updatedAt: payload.updatedAt };
 }
 
 export function clearBiliSession(sessionPath = defaultBiliSessionPath()) {
   try {
     if (fs.existsSync(sessionPath)) fs.unlinkSync(sessionPath);
+    sessionCache.invalidate(sessionPath);
     return true;
   } catch {
     return false;
@@ -118,7 +124,6 @@ function extractCookieHeader(res, fallbackUrl = "") {
     const eq = first.indexOf("=");
     if (eq > 0) pairs.set(first.slice(0, eq).trim(), first.slice(eq + 1).trim());
   }
-  // Fallback: Bilibili poll response also puts SESSDATA/bili_jct/DedeUserID in data.url query params
   if (!pairs.has("SESSDATA") && fallbackUrl) {
     try {
       const u = new URL(fallbackUrl);
@@ -139,7 +144,6 @@ export async function pollBiliQrLogin(qrcodeKey, sessionPath = defaultBiliSessio
   const d = j?.data || {};
   const code = Number(d.code);
 
-  // 86101: 未扫码, 86090: 已扫码未确认, 86038: 已过期, 0: 登录成功
   if (code === 86101) return { status: "waiting", message: "等待手机 B 站扫码…" };
   if (code === 86090) return { status: "scanned", message: "已扫码，请在手机 B 站点击确认登录…" };
   if (code === 86038) return { status: "expired", message: "二维码已过期，请重新生成" };

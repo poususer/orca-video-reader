@@ -1,22 +1,24 @@
 import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  statSync,
-  unlinkSync,
-  writeFileSync
-} from "node:fs";
-function cacheKey(parts) {
+import { atomicWriteJson } from "./fs-util.js";
+
+export function cacheKey(parts) {
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32);
 }
-function createCache({ dir, log = (_message) => {
-} }) {
+
+export function createCache({ dir, log = () => {} }) {
   mkdirSync(dir, { recursive: true });
   const stats = { hits: 0, misses: 0 };
-  const fileOf = (key) => join(dir, key + ".json");
+  let cachedCount = null;
+  let cachedDirMtime = -1;
+  const fileOf = (key) => join(dir, `${key}.json`);
+
+  function invalidateCount() {
+    cachedCount = null;
+    cachedDirMtime = -1;
+  }
+
   function get(key, ttlSec = 0) {
     const file = fileOf(key);
     if (!existsSync(file)) {
@@ -25,9 +27,14 @@ function createCache({ dir, log = (_message) => {
     }
     try {
       const rec = JSON.parse(readFileSync(file, "utf8"));
-      if (!rec || typeof rec !== "object" || !rec.result) throw new Error("\u8BB0\u5F55\u635F\u574F");
+      if (!rec || typeof rec !== "object" || !rec.result) throw new Error("记录损坏");
       if (ttlSec > 0 && Date.now() - rec.savedAt > ttlSec * 1e3) {
-        unlinkSync(file);
+        try {
+          unlinkSync(file);
+        } catch {
+          // ignore
+        }
+        invalidateCount();
         stats.misses++;
         return null;
       }
@@ -37,34 +44,49 @@ function createCache({ dir, log = (_message) => {
       try {
         unlinkSync(file);
       } catch {
+        // ignore
       }
-      log(`[video-understand] \u7F13\u5B58\u8BB0\u5F55\u635F\u574F\u5DF2\u6E05\u9664: ${e.message}`);
+      invalidateCount();
+      log(`[video-understand] 缓存记录损坏已清除: ${e.message}`);
       stats.misses++;
       return null;
     }
   }
+
   function put(key, result) {
     try {
-      writeFileSync(fileOf(key), JSON.stringify({ savedAt: Date.now(), result }), "utf8");
+      atomicWriteJson(fileOf(key), { savedAt: Date.now(), result });
+      invalidateCount();
     } catch (e) {
-      log(`[video-understand] \u7F13\u5B58\u5199\u5165\u5931\u8D25: ${e.message}`);
+      log(`[video-understand] 缓存写入失败: ${e.message}`);
     }
   }
+
   function count() {
     try {
-      return readdirSync(dir).filter((n) => n.endsWith(".json")).length;
+      const st = statSync(dir);
+      if (cachedCount !== null && st.mtimeMs === cachedDirMtime) {
+        return cachedCount;
+      }
+      let n = 0;
+      for (const name of readdirSync(dir)) {
+        if (name.endsWith(".json")) n++;
+      }
+      cachedCount = n;
+      cachedDirMtime = st.mtimeMs;
+      return n;
     } catch {
       return 0;
     }
   }
+
   function trim(maxEntries = 0) {
     if (!(maxEntries > 0)) return;
     let files;
     try {
-      files = readdirSync(dir).filter((n) => n.endsWith(".json")).map((n) => {
-        const st = statSync(join(dir, n));
-        return { n, m: st.mtimeMs };
-      });
+      files = readdirSync(dir)
+        .filter((n) => n.endsWith(".json"))
+        .map((n) => ({ n, m: statSync(join(dir, n)).mtimeMs }));
     } catch {
       return;
     }
@@ -74,9 +96,12 @@ function createCache({ dir, log = (_message) => {
       try {
         unlinkSync(join(dir, f.n));
       } catch {
+        // ignore
       }
     }
+    invalidateCount();
   }
+
   function clear() {
     try {
       for (const n of readdirSync(dir)) {
@@ -84,17 +109,17 @@ function createCache({ dir, log = (_message) => {
           try {
             unlinkSync(join(dir, n));
           } catch {
+            // ignore
           }
         }
       }
     } catch {
+      // ignore
     }
+    invalidateCount();
     stats.hits = 0;
     stats.misses = 0;
   }
+
   return { get, put, trim, clear, count, stats };
 }
-export {
-  cacheKey,
-  createCache
-};
