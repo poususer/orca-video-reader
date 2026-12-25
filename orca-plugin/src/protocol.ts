@@ -36,7 +36,6 @@ export interface ReadSettings {
   readerApiKeyMasked?: string
   readerApiKeysMasked?: Record<string, string>
   readerApiKey?: string
-  autoDistill?: boolean
   readerCustomPrompt?: string
 }
 
@@ -128,7 +127,7 @@ declare module 'orca' {
       output: { ok: boolean; settings: ReadSettings }
     }
     'video.understand': {
-      input: { source: string; forceAsr?: boolean; autoDistill?: boolean }
+      input: { source: string; forceAsr?: boolean }
       output: UnderstandOutput
     }
     'library.list': {

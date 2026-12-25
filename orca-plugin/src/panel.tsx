@@ -103,7 +103,6 @@ interface SettingsFormState {
   hasReaderApiKey: boolean
   readerApiKeyMasked: string
   readerApiKeysMasked: Record<string, string>
-  autoDistill: boolean
   readerCustomPrompt: string
 }
 
@@ -128,7 +127,6 @@ const DEFAULT_FORM: SettingsFormState = {
   hasReaderApiKey: false,
   readerApiKeyMasked: '',
   readerApiKeysMasked: {},
-  autoDistill: false,
   readerCustomPrompt: ''
 }
 
@@ -241,7 +239,6 @@ function applySettings(s: ReadSettings): void {
     hasReaderApiKey: Boolean(s.hasReaderApiKey),
     readerApiKeyMasked: s.readerApiKeyMasked || '',
     readerApiKeysMasked: s.readerApiKeysMasked || {},
-    autoDistill: s.autoDistill === true,
     readerCustomPrompt: s.readerCustomPrompt || ''
   })
 }
@@ -315,7 +312,6 @@ async function saveReadSettings(patchOverride?: Partial<ReadSettings>): Promise<
     readerModel: (patchOverride?.readerModel ?? f.readerModel).trim(),
     readerApiBase: (patchOverride?.readerApiBase ?? f.readerApiBase).trim(),
     readerReuseAsrKey: patchOverride?.readerReuseAsrKey ?? f.readerReuseAsr,
-    autoDistill: patchOverride?.autoDistill ?? f.autoDistill,
     readerCustomPrompt: (patchOverride?.readerCustomPrompt ?? f.readerCustomPrompt).trim()
   }
   if (apiKey) patch.asrApiKey = apiKey
@@ -484,13 +480,11 @@ async function runDistillCurrent(): Promise<void> {
 async function runUnderstand(forceAsr = false): Promise<void> {
   const source = read(urlInput).trim()
   if (!source) return
-  const f = read(formAtom)
-  const autoDistill = f.readerMode !== 'off' && f.autoDistill
   set(fetching, true)
   set(fetchProgressAtom, { active: true, percent: 5, stage: 'start', detail: '' })
   set(fetchResult, null)
   try {
-    const res = await plugin.request('video.understand', { source, forceAsr, autoDistill }, { timeoutMs: 120_000 })
+    const res = await plugin.request('video.understand', { source, forceAsr }, { timeoutMs: 120_000 })
     set(fetchResult, res)
     if (res.ok) {
       set(urlInput, '')
@@ -918,17 +912,6 @@ export default function Panel() {
                     ) : null}
                     <Collapsible title={m.fetchOptionsLabel} defaultOpen={false}>
                       <Stack gap="xs">
-                        {f.readerMode !== 'off' ? (
-                          <Switch
-                            label={m.optAutoDistill}
-                            checked={f.autoDistill}
-                            disabled={isFetching}
-                            onChange={(checked) => {
-                              patchForm({ autoDistill: checked })
-                              void saveReadSettings({ autoDistill: checked })
-                            }}
-                          />
-                        ) : null}
                         <Switch label={m.optForceAsr} checked={read(forceAsrAtom)} onChange={(checked) => set(forceAsrAtom, checked)} />
                         <Switch
                           label={m.optComments}
@@ -1233,9 +1216,9 @@ export default function Panel() {
                         label={m.readModeLabel}
                         value={f.readMode}
                         options={[
-                          { value: 'auto', label: lang === 'en' ? 'Auto (delegate long or flagged)' : '自动分流（超阈值或高风险先提纯）' },
-                          { value: 'direct', label: lang === 'en' ? 'Always read directly' : '始终由主 Bot 直读' },
-                          { value: 'worker', label: lang === 'en' ? 'Max Isolation (always digest first)' : '最高安全隔离（全部先提纯）' }
+                          { value: 'auto', label: lang === 'en' ? 'Auto (digest long or flagged)' : '自动分流（超阈值或高风险先提纯）' },
+                          { value: 'worker', label: lang === 'en' ? 'Always digest first (max isolation)' : '全部先提纯（最高安全隔离）' },
+                          { value: 'direct', label: lang === 'en' ? 'Always read directly (high risk)' : '始终由主 Bot 直读（高风险）' }
                         ]}
                         onChange={(v) => {
                           const mode = v as 'auto' | 'direct' | 'worker'
@@ -1243,13 +1226,20 @@ export default function Panel() {
                           void saveReadSettings({ readMode: mode })
                         }}
                       />
-                      <Input
-                        label={m.thresholdLabel}
-                        placeholder="5000"
-                        value={f.thresholdInput}
-                        onChange={(v) => patchForm({ thresholdInput: v })}
-                        onSubmit={() => void saveReadSettings()}
-                      />
+                      {f.readMode === 'auto' ? (
+                        <Input
+                          label={m.thresholdLabel}
+                          placeholder="5000"
+                          value={f.thresholdInput}
+                          onChange={(v) => patchForm({ thresholdInput: v })}
+                          onSubmit={() => void saveReadSettings()}
+                        />
+                      ) : null}
+                      {f.readMode === 'direct' ? (
+                        <Callout tone="warning" icon="warning" title={m.directModeWarnTitle}>
+                          <Text size="xs">{m.directModeWarnDesc}</Text>
+                        </Callout>
+                      ) : null}
                     </Stack>
                     <Box paddingY="xs"><Separator /></Box>
                     <Stack gap="sm">
@@ -1271,6 +1261,9 @@ export default function Panel() {
                           void saveReadSettings({ readerMode: rMode, readerModel: '' })
                         }}
                       />
+                      {f.readerMode === 'off' ? (
+                        <Text size="xs" muted>{m.readerOffHint}</Text>
+                      ) : null}
                       {f.readerMode !== 'off' ? (
                         <Stack gap="sm">
                           {f.readerMode === 'http' ? (

@@ -205,7 +205,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { ok: true, settings: next as StatusOutput['settings'] }
   })
 
-  orca.panels.handle('video.understand', async ({ source, forceAsr, autoDistill }) => {
+  orca.panels.handle('video.understand', async ({ source, forceAsr }) => {
     const target = String(source || '').trim()
     if (!target) return { ok: false, message: '请粘贴 B 站 / 抖音链接或 BV 号' }
     let lastPostedAt = 0
@@ -225,7 +225,6 @@ export default function activate(orca: OrcaWorkerApi): void {
       const rt = getRuntime()
       const r = await rt.understand(target, {
         forceAsr: forceAsr === true,
-        autoDistill: autoDistill === true,
         onProgress
       })
       orca.panels.post('library.changed', { itemCount: rt.textlib.count() })

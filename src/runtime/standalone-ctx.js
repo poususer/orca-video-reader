@@ -295,7 +295,7 @@ export function createStandaloneRuntime(overrides = {}) {
     if (!settings?.readerMode || settings.readerMode === "off") return null;
     const threshold = Number(settings.workerThresholdChars) || 5000;
     const mode = settings.readMode || "auto";
-    const wantAuto = opts.autoDistill === true || settings.autoDistill === true;
+    const wantAuto = opts.autoDistill === true;
     const shouldRun =
       wantAuto || Boolean(injectionHint?.flagged) || mode === "worker" || (mode === "auto" && chars > threshold);
     if (!shouldRun) return null;

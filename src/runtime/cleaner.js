@@ -23,7 +23,6 @@ export const DEFAULT_SETTINGS = {
   readerApiKey: "",
   readerApiKeys: {},
   readerReuseAsrKey: true,
-  autoDistill: false,
   readerCustomPrompt: "",
 };
 
@@ -105,7 +104,6 @@ function parseSettingsObject(raw) {
   if (legacyReaderKey && !readerApiKeys[readerSlot]) readerApiKeys[readerSlot] = legacyReaderKey;
   const readerApiKey = readerApiKeys[readerSlot] || legacyReaderKey || "";
   const readerReuseAsrKey = typeof raw?.readerReuseAsrKey === "boolean" ? raw.readerReuseAsrKey : DEFAULT_SETTINGS.readerReuseAsrKey;
-  const autoDistill = typeof raw?.autoDistill === "boolean" ? raw.autoDistill : DEFAULT_SETTINGS.autoDistill;
   const readerCustomPrompt = typeof raw?.readerCustomPrompt === "string" ? raw.readerCustomPrompt.trim().slice(0, 2000) : "";
   return {
     uiLanguage,
@@ -126,7 +124,6 @@ function parseSettingsObject(raw) {
     readerApiKey,
     readerApiKeys,
     readerReuseAsrKey,
-    autoDistill,
     readerCustomPrompt,
   };
 }
@@ -210,7 +207,6 @@ export function saveUserSettings(dataRoot, patch = {}) {
     next.readerApiKey = next.readerApiKeys[targetReaderSlot] || "";
   }
   if (typeof patch.readerReuseAsrKey === "boolean") next.readerReuseAsrKey = patch.readerReuseAsrKey;
-  if (typeof patch.autoDistill === "boolean") next.autoDistill = patch.autoDistill;
   if (typeof patch.readerCustomPrompt === "string") next.readerCustomPrompt = patch.readerCustomPrompt.trim().slice(0, 2000);
 
   const p = settingsFilePath(dataRoot);
@@ -251,7 +247,6 @@ export function toPublicSettings(settings) {
     hasReaderApiKey: Boolean(s.readerApiKey),
     readerApiKeyMasked: maskApiKey(s.readerApiKey || ""),
     readerApiKeysMasked,
-    autoDistill: Boolean(s.autoDistill),
     readerCustomPrompt: String(s.readerCustomPrompt || ""),
   };
 }

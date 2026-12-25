@@ -824,3 +824,62 @@ test('library tab: shows loading state before library.list resolves instead of f
   assert.deepEqual(emptyView.warnings, [])
   await emptyView.unmount()
 })
+
+test('settings tab: readMode toggles threshold input and direct-read risk warning, and reader off shows worker fallback hint', async () => {
+  const settingsState: any = {
+    uiLanguage: 'zh',
+    readMode: 'auto',
+    workerThresholdChars: 5000,
+    douyinMatchBilibili: true,
+    fetchComments: false,
+    fetchDanmaku: false,
+    asrMode: 'auto',
+    asrApiBase: 'https://api.siliconflow.cn/v1',
+    asrModel: 'FunAudioLLM/SenseVoiceSmall',
+    hasAsrApiKey: false,
+    readerMode: 'off',
+    readerModel: ''
+  }
+  const host = mockHost({
+    requests: {
+      'status.get': () => ({
+        hasBiliCookie: false,
+        biliUname: '',
+        biliMid: '',
+        ffmpegReady: true,
+        ytDlpReady: true,
+        asrLocalReady: true,
+        asrCloudReady: false,
+        textlibRoot: '/tmp/tl',
+        itemCount: 0,
+        bridgeFallbackUrl: '',
+        settings: { ...settingsState }
+      }),
+      'library.list': () => ({ items: [] }),
+      'settings.update': (patch: any) => {
+        Object.assign(settingsState, patch)
+        return { ok: true, settings: { ...settingsState } }
+      }
+    }
+  })
+
+  const view = await mount(panel, { host, persisted: { plugin: { tab: 'auth' } } })
+  // auto mode: threshold visible, no direct warning, reader off hint visible
+  assert.ok(view.find({ type: 'Input', label: '自动分流阈值（字）' }))
+  assert.equal(view.find({ type: 'Callout', text: /高权限主 Bot 直读提醒/ }), null)
+  assert.ok(view.find({ type: 'Text', text: /指引你的 Bot 派只读后台 Worker/ }))
+
+  // direct mode: threshold hidden, warning Callout visible
+  await view.select({ type: 'Select', label: '提纯策略' }, 'direct')
+  assert.equal(view.find({ type: 'Input', label: '自动分流阈值（字）' }), null)
+  assert.ok(view.find({ type: 'Callout', text: /高权限主 Bot 直读提醒/ }))
+
+  // worker mode: threshold hidden, warning Callout hidden
+  await view.select({ type: 'Select', label: '提纯策略' }, 'worker')
+  assert.equal(view.find({ type: 'Input', label: '自动分流阈值（字）' }), null)
+  assert.equal(view.find({ type: 'Callout', text: /高权限主 Bot 直读提醒/ }), null)
+
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  await view.unmount()
+})
