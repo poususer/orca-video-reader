@@ -25,8 +25,7 @@ export const DEFAULT_SETTINGS = {
   readerReuseAsrKey: true,
 };
 
-const settingsCache = createStatCache({ maxEntries: 32, statTtlMs: 100 });
-const chmodApplied = new Set();
+const settingsCache = createStatCache({ maxEntries: 32, statTtlMs: 0 });
 
 export function maskApiKey(key) {
   const s = String(key || "").trim();
@@ -129,18 +128,18 @@ function parseSettingsObject(raw) {
 export function loadUserSettings(dataRoot) {
   try {
     const p = settingsFilePath(dataRoot);
+    let repairedMode = false;
     const hit = settingsCache.get(p, (filePath) => {
-      if (!chmodApplied.has(filePath)) {
-        try {
-          fs.chmodSync(filePath, 0o600);
-        } catch {
-          // ignore on platforms without POSIX chmod semantics
-        }
-        chmodApplied.add(filePath);
+      try {
+        fs.chmodSync(filePath, 0o600);
+        repairedMode = true;
+      } catch {
+        // ignore on platforms without POSIX chmod semantics
       }
       return parseSettingsObject(JSON.parse(fs.readFileSync(filePath, "utf8")));
     });
     if (!hit.exists || !hit.value) return { ...DEFAULT_SETTINGS, asrApiKeys: {}, readerApiKeys: {} };
+    if (repairedMode) settingsCache.prime(p, hit.value);
     return {
       ...hit.value,
       asrApiKeys: { ...hit.value.asrApiKeys },
@@ -208,7 +207,6 @@ export function saveUserSettings(dataRoot, patch = {}) {
 
   const p = settingsFilePath(dataRoot);
   atomicWriteJson(p, next, { pretty: true, trailingNewline: true, mode: 0o600 });
-  chmodApplied.add(p);
   settingsCache.prime(p, parseSettingsObject(next));
   return next;
 }

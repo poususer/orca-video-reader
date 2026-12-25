@@ -857,9 +857,17 @@ export function createTextLib(options) {
 
       const entry = itemEntry(meta, itemPath, rawPath2, itemBytes);
       const next = state.items.filter((it) => it.id !== id);
+      const replacedExisting = next.length !== state.items.length;
       next.push(entry);
-      const preservedDup = state.dupIndex;
-      if (preservedDup) appendToDupIndex(preservedDup, entry);
+      let preservedDup = null;
+      if (state.dupIndex) {
+        if (replacedExisting) {
+          preservedDup = buildDupIndex(next);
+        } else {
+          appendToDupIndex(state.dupIndex, entry);
+          preservedDup = state.dupIndex;
+        }
+      }
       saveIndex(next, preservedDup);
       appendEvent({ event: "ingest", id, revision, dedup: false, identityHash, contentHash });
       gc();

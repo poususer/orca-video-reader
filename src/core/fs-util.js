@@ -81,7 +81,7 @@ export function createStatCache({ maxEntries = 64, statTtlMs = 0 } = {}) {
       map.delete(filePath);
       return { exists: false, value: null };
     }
-    const stamp = `${st.mtimeMs}:${st.size}:${st.ctimeMs}`;
+    const stamp = `${st.mtimeMs}:${st.size}:${st.ctimeMs}:${st.mode}`;
     const now = Date.now();
     if (hit && hit.stamp === stamp) {
       hit.checkedAt = now;
@@ -99,7 +99,7 @@ export function createStatCache({ maxEntries = 64, statTtlMs = 0 } = {}) {
   function prime(filePath, value) {
     try {
       const st = fs.statSync(filePath);
-      map.set(filePath, { stamp: `${st.mtimeMs}:${st.size}:${st.ctimeMs}`, value, checkedAt: Date.now() });
+      map.set(filePath, { stamp: `${st.mtimeMs}:${st.size}:${st.ctimeMs}:${st.mode}`, value, checkedAt: Date.now() });
     } catch {
       map.delete(filePath);
     }

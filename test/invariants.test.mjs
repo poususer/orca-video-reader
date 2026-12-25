@@ -311,3 +311,120 @@ test("concurrency & bulk-dedupe invariant: atomicWriteJson + removeMany stay con
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("textlib dupIndex invariant: same-ID revision evicts stale duplicate slots", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vu-inv-dup-rev-"));
+  try {
+    const tl = createTextLib({ root: tmpDir, config: { textlibMaxFiles: 500 } });
+    // 1. Ingest item A with topic X
+    const a1 = tl.ingest(
+      {
+        meta: {
+          title: "Kubernetes 网络策略与 Cilium 实战详解",
+          platform: "bilibili",
+          sourceUrl: "https://www.bilibili.com/video/BV1revA00001",
+          kind: "video",
+        },
+        route: { chosen: "subtitle" },
+        transcript: { source: "subtitle", text: "[00:01] Kubernetes Cilium eBPF 网络策略实战教程" },
+      },
+      { kind: "bilibili", url: "https://www.bilibili.com/video/BV1revA00001" },
+      "bili:BV1revA00001"
+    );
+    // Warm up dupIndex by ingesting an unrelated item B
+    tl.ingest(
+      {
+        meta: {
+          title: "完全无关的烘焙面包入门",
+          platform: "youtube",
+          sourceUrl: "https://www.youtube.com/watch?v=bread0001",
+          kind: "video",
+        },
+        route: { chosen: "subtitle" },
+        transcript: { source: "subtitle", text: "[00:01] 法棍发酵与烘焙温度控制" },
+      },
+      { kind: "youtube", url: "https://www.youtube.com/watch?v=bread0001" },
+      "yt:bread0001"
+    );
+    // 2. Revise same-ID item A with completely new topic Y
+    const a2 = tl.ingest(
+      {
+        meta: {
+          title: "Rust 编译器借用检查器 NLL 深入剖析",
+          platform: "bilibili",
+          sourceUrl: "https://www.bilibili.com/video/BV1revA00001",
+          kind: "video",
+        },
+        route: { chosen: "subtitle" },
+        transcript: { source: "subtitle", text: "[00:01] Rust NLL 非词法作用域生命周期分析" },
+      },
+      { kind: "bilibili", url: "https://www.bilibili.com/video/BV1revA00001" },
+      "bili:BV1revA00001"
+    );
+    assert.equal(a2.id, a1.id);
+    assert.equal(a2.revision, 2);
+
+    // 3. Ingest new item C matching OLD topic X -> must NOT be flagged as duplicate of A!
+    const c = tl.ingest(
+      {
+        meta: {
+          title: "Kubernetes 网络策略与 Cilium 实战详解",
+          platform: "youtube",
+          sourceUrl: "https://www.youtube.com/watch?v=k8scilium1",
+          kind: "video",
+        },
+        route: { chosen: "subtitle" },
+        transcript: { source: "subtitle", text: "[00:01] Kubernetes Cilium eBPF 网络策略实战教程" },
+      },
+      { kind: "youtube", url: "https://www.youtube.com/watch?v=k8scilium1" },
+      "yt:k8scilium1"
+    );
+    assert.equal(c.duplicate_of, "");
+
+    // 4. Ingest new item D matching NEW topic Y -> MUST match revised A!
+    const d = tl.ingest(
+      {
+        meta: {
+          title: "Rust 编译器借用检查器 NLL 深入剖析",
+          platform: "youtube",
+          sourceUrl: "https://www.youtube.com/watch?v=rustnll01",
+          kind: "video",
+        },
+        route: { chosen: "subtitle" },
+        transcript: { source: "subtitle", text: "[00:01] Rust NLL 非词法作用域生命周期分析" },
+      },
+      { kind: "youtube", url: "https://www.youtube.com/watch?v=rustnll01" },
+      "yt:rustnll01"
+    );
+    assert.equal(d.duplicate_of, a1.id);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("settings security invariant: external edits and permission loosening on settings.json are immediately detected and repaired", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vu-inv-chmod-"));
+  try {
+    saveUserSettings(tmpDir, { workerThresholdChars: 5500, asrApiKey: "sk-test-secret-1234" });
+    const s1 = loadUserSettings(tmpDir);
+    assert.equal(s1.workerThresholdChars, 5500);
+
+    const p = path.join(tmpDir, "settings.json");
+    // External content edit must be visible immediately (no stale TTL window)
+    const raw = JSON.parse(fs.readFileSync(p, "utf8"));
+    raw.workerThresholdChars = 7200;
+    fs.writeFileSync(p, JSON.stringify(raw, null, 2), "utf8");
+    const s2 = loadUserSettings(tmpDir);
+    assert.equal(s2.workerThresholdChars, 7200);
+
+    // On POSIX, externally loosened 0o644 permissions must be tightened back to 0o600 on later load
+    if (process.platform !== "win32") {
+      fs.chmodSync(p, 0o644);
+      assert.equal(fs.statSync(p).mode & 0o777, 0o644);
+      loadUserSettings(tmpDir);
+      assert.equal(fs.statSync(p).mode & 0o777, 0o600);
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

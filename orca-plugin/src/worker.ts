@@ -384,6 +384,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (res.status === 'confirmed') {
       closeQrServer()
       orca.panels.post('auth.changed', { loggedIn: true, uname: String(res.uname || '') })
+    } else if (res.status === 'expired') {
+      closeQrServer()
     }
     return {
       status: res.status as 'waiting' | 'scanned' | 'confirmed' | 'expired' | 'error',
@@ -443,4 +445,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       })
     return { ok: true, status: 'running' as const, message: asrInstallState.message }
   })
+}
+
+export function deactivate(): void {
+  closeQrServer()
 }
