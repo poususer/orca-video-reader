@@ -586,3 +586,124 @@ test('i18n: zh and en dictionaries stay key-aligned and en uses English China Pl
   assert.equal(zh.chinaPlatformsLabel, '中国平台设置')
   assert.equal(en.chinaPlatformsLabel, 'China Platforms')
 })
+
+test('digest tab: prompt editor lives inline and distill status tip clears when switching documents', async () => {
+  const savedPatches: any[] = []
+  const docs: Record<string, any> = {
+    a: {
+      ok: true,
+      id: 'a',
+      title: '视频A',
+      author: 'UP-A',
+      sourceType: 'bilibili',
+      route: 'subtitle',
+      path: 'a.md',
+      sourceUrl: 'https://www.bilibili.com/video/BV1aaaa',
+      view: 'digest',
+      hasDigest: true,
+      totalLines: 4,
+      content: '## 核心结论\n\nA 结论',
+      cleanedContent: 'A 正文',
+      digestContent: '## 核心结论\n\nA 结论',
+      rawContent: '# A\nA 正文'
+    },
+    b: {
+      ok: true,
+      id: 'b',
+      title: '视频B',
+      author: 'UP-B',
+      sourceType: 'bilibili',
+      route: 'subtitle',
+      path: 'b.md',
+      sourceUrl: 'https://www.bilibili.com/video/BV1bbbb',
+      view: 'digest',
+      hasDigest: true,
+      totalLines: 4,
+      content: '## 核心结论\n\nB 结论',
+      cleanedContent: 'B 正文',
+      digestContent: '## 核心结论\n\nB 结论',
+      rawContent: '# B\nB 正文'
+    }
+  }
+  const host = mockHost({
+    requests: {
+      'status.get': () => ({
+        hasBiliCookie: true,
+        biliUname: 'tester',
+        biliMid: '1',
+        ffmpegReady: true,
+        ytDlpReady: true,
+        asrLocalReady: true,
+        asrCloudReady: false,
+        textlibRoot: '/tmp/tl',
+        itemCount: 2,
+        bridgeFallbackUrl: '',
+        defaultReaderPrompt: '默认提示词示例',
+        settings: {
+          uiLanguage: 'zh',
+          readMode: 'auto',
+          workerThresholdChars: 5000,
+          douyinMatchBilibili: true,
+          fetchComments: false,
+          fetchDanmaku: false,
+          asrMode: 'auto',
+          asrApiBase: 'https://api.siliconflow.cn/v1',
+          asrModel: 'FunAudioLLM/SenseVoiceSmall',
+          hasAsrApiKey: false,
+          readerMode: 'cli_agy',
+          readerModel: '',
+          readerCustomPrompt: ''
+        }
+      }),
+      'library.list': () => ({
+        items: [
+          { id: 'a', title: '视频A', author: 'UP-A', sourceType: 'bilibili', sourceUrl: 'https://www.bilibili.com/video/BV1aaaa', route: 'subtitle', wordCount: 500, ingestedAt: '2026-12-25T00:00:00Z', path: 'a.md', hasDigest: true },
+          { id: 'b', title: '视频B', author: 'UP-B', sourceType: 'bilibili', sourceUrl: 'https://www.bilibili.com/video/BV1bbbb', route: 'subtitle', wordCount: 500, ingestedAt: '2026-12-25T00:00:00Z', path: 'b.md', hasDigest: true }
+        ]
+      }),
+      'library.show': (input: any) => docs[input.ref],
+      'library.distill': () => ({ ok: true, provider: 'cli_agy', model: 'agy-default', chars: 321, message: 'ok' }),
+      'settings.update': (patch: any) => {
+        savedPatches.push(patch)
+        return {
+          ok: true,
+          settings: {
+            uiLanguage: 'zh',
+            readMode: 'auto',
+            workerThresholdChars: 5000,
+            douyinMatchBilibili: true,
+            fetchComments: false,
+            fetchDanmaku: false,
+            asrMode: 'auto',
+            asrApiBase: 'https://api.siliconflow.cn/v1',
+            asrModel: 'FunAudioLLM/SenseVoiceSmall',
+            hasAsrApiKey: false,
+            readerMode: 'cli_agy',
+            readerModel: '',
+            readerCustomPrompt: patch.readerCustomPrompt ?? ''
+          }
+        }
+      }
+    }
+  })
+
+  const view = await mount(panel, { host, persisted: { plugin: { tab: 'library' } } })
+  // Open doc A -> distill -> tip visible
+  await view.press({ type: 'ListItem', label: '视频A' })
+  await view.press({ type: 'Button', text: '重新提纯' })
+  assert.ok(view.find({ type: 'Text', text: /提纯完成.*321 字/ }))
+
+  // Inline custom prompt editor inside AI Digest tab
+  await view.press({ type: 'Button', text: '提示词' })
+  await view.type({ type: 'Textarea', label: '提纯提示词' }, '只输出三条核心结论')
+  await view.press({ type: 'Button', text: '保存设置' })
+  assert.equal(savedPatches[savedPatches.length - 1]?.readerCustomPrompt, '只输出三条核心结论')
+
+  // Return to list and open doc B -> doc A's distill tip MUST NOT leak to doc B!
+  await view.press({ type: 'Button', text: '← 返回列表' })
+  await view.press({ type: 'ListItem', label: '视频B' })
+  assert.equal(view.find({ type: 'Text', text: /提纯完成.*321 字/ }), null)
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  await view.unmount()
+})

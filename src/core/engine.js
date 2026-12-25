@@ -5,6 +5,7 @@ import { inflateRawSync } from "node:zlib";
 import { cacheKey } from "./cache.js";
 import { assertPublicUrl, fetchGuarded } from "./net.js";
 import { createTextLib } from "./textlib.js";
+import { ASR_OVERLAP_SECONDS, dedupeAsrOverlap } from "../runtime/asr.js";
 
 export const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
@@ -1222,17 +1223,21 @@ export function createEngine({ ctx, cache, fetchImpl }) {
     let failCount = 0;
     let totalSegs = 0;
     let lastChunkErr = null;
+    let prevRawText = "";
     const estTotalSegs = Math.max(1, Math.ceil(targetSec / chunkSeconds));
     for (let start = 0; start < targetSec; start += chunkSeconds) {
       options.signal?.throwIfAborted?.();
-      const segLen = Math.min(chunkSeconds, Math.ceil(targetSec - start));
-      if (segLen < 1) break;
+      const remain = Math.ceil(targetSec - start);
+      if (remain < 1) break;
+      const stepLen = Math.min(chunkSeconds, remain);
+      const isLast = start + chunkSeconds >= targetSec;
+      const segLen = isLast ? remain : Math.min(chunkSeconds + ASR_OVERLAP_SECONDS, remain);
       const segIdx = totalSegs + 1;
       const pct = Math.min(85, Math.round(45 + ((segIdx - 1) / estTotalSegs) * 40));
       emitProgress(
         "asr",
         pct,
-        `正在语音转写：第 ${segIdx} / ${estTotalSegs} 段（${formatSecStamp(start)}–${formatSecStamp(start + segLen)}）…`
+        `正在语音转写：第 ${segIdx} / ${estTotalSegs} 段（${formatSecStamp(start)}–${formatSecStamp(start + stepLen)}）…`
       );
       let wav;
       try {
@@ -1252,10 +1257,13 @@ export function createEngine({ ctx, cache, fetchImpl }) {
       const res = await recognizeChunk(wav);
       if (res.text) {
         okCount++;
-        segTexts.push(`[${formatSecStamp(start)}] ${res.text}`);
+        const stitched = prevRawText ? dedupeAsrOverlap(prevRawText, res.text) : res.text;
+        prevRawText = res.text;
+        segTexts.push(`[${formatSecStamp(start)}] ${stitched}`);
       } else {
         failCount++;
         lastChunkErr = res.err;
+        prevRawText = "";
         segTexts.push(`[${formatSecStamp(start)}] （本段语音识别失败）`);
       }
     }

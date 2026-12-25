@@ -43,6 +43,80 @@ export function inferAsrLanguage({ platform = "", title = "", desc = "" } = {}) 
   return "auto";
 }
 
+export const ASR_OVERLAP_SECONDS = 5;
+
+const OVERLAP_STRIP_RE = /[\s\p{P}\p{S}]/u;
+
+function normalizeForOverlap(str) {
+  const chars = [];
+  const rawIndex = [];
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
+    if (OVERLAP_STRIP_RE.test(ch)) continue;
+    chars.push(ch.toLowerCase());
+    rawIndex.push(i);
+  }
+  return { norm: chars.join(""), rawIndex };
+}
+
+/**
+ * Trims duplicated prefix from `nextText` caused by overlapped ASR chunking.
+ * Handles punctuation/case drift and up to ~18% boundary ASR typos safely.
+ */
+export function dedupeAsrOverlap(prevText, nextText, { maxWindow = 90 } = {}) {
+  const prev = String(prevText || "").trim();
+  const next = String(nextText || "").trim();
+  if (!prev || !next) return next;
+
+  const pTail = normalizeForOverlap(prev.slice(-maxWindow * 2));
+  const nHead = normalizeForOverlap(next.slice(0, maxWindow * 2));
+  const a = pTail.norm.slice(-maxWindow);
+  const b = nHead.norm.slice(0, maxWindow);
+  if (a.length < 4 || b.length < 4) return next;
+
+  const maxLen = Math.min(a.length, b.length);
+  let cutNormLen = 0;
+
+  // 1) Exact suffix-prefix match (longest >= 4 normalized chars)
+  for (let len = maxLen; len >= 4; len--) {
+    if (a.endsWith(b.slice(0, len))) {
+      cutNormLen = len;
+      break;
+    }
+  }
+
+  // 2) Fuzzy suffix-prefix match allowing minor boundary ASR drift (e.g. 1-2 homophone chars)
+  if (!cutNormLen && maxLen >= 6) {
+    for (let len = maxLen; len >= 6; len--) {
+      const aSlice = a.slice(a.length - len);
+      const bSlice = b.slice(0, len);
+      let same = 0;
+      for (let i = 0; i < len; i++) {
+        if (aSlice[i] === bSlice[i]) same++;
+      }
+      if (same / len >= 0.82 && aSlice[0] === bSlice[0] && aSlice[len - 1] === bSlice[len - 1]) {
+        cutNormLen = len;
+        break;
+      }
+    }
+  }
+
+  // 3) Anchor fallback: prev's final 4-char tail appears near start of next (handles 1-3 stray leading chars)
+  if (!cutNormLen && a.length >= 6) {
+    const anchor = a.slice(-6);
+    const pos = b.indexOf(anchor);
+    if (pos > 0 && pos <= 18) {
+      cutNormLen = pos + anchor.length;
+    }
+  }
+
+  if (!cutNormLen) return next;
+  const rawPos = nHead.rawIndex[cutNormLen - 1];
+  if (rawPos === undefined) return next;
+  const trimmed = next.slice(rawPos + 1).replace(/^[\s，。！？；：、,.!?;:]+/, "").trim();
+  return trimmed || next;
+}
+
 export function pluginVenvPythonPath(dataRoot = "") {
   const root = dataRoot || path.join(os.homedir(), ".video-understand-mcp");
   return process.platform === "win32"

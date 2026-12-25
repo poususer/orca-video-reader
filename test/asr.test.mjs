@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cleanAsrTranscriptText, inferAsrLanguage, inferAsrProvider, listAsrModels, recognizeViaCloud } from "../src/runtime/asr.js";
+import { cleanAsrTranscriptText, dedupeAsrOverlap, inferAsrLanguage, inferAsrProvider, listAsrModels, recognizeViaCloud } from "../src/runtime/asr.js";
 
 const FAKE_WAV = Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(60, 1)]);
 
@@ -150,4 +150,22 @@ test("inferAsrLanguage picks zh for Chinese Bilibili/Douyin videos and respects 
   assert.equal(inferAsrLanguage({ platform: "douyin", title: "SQLite 实战调优" }), "zh");
   assert.equal(inferAsrLanguage({ platform: "bilibili", title: "日本語テスト動画" }), "ja");
   assert.equal(inferAsrLanguage({ platform: "youtube", title: "Me at the zoo" }), "auto");
+});
+
+test("dedupeAsrOverlap removes exact and fuzzy overlapped boundary phrases without cutting unrelated text", () => {
+  // Exact overlap with punctuation drift
+  assert.equal(
+    dedupeAsrOverlap("第一段前面说完了，然后我们看一下任务二，迷你Redis服务器。", "然后我们看一下任务二迷你Redis服务器，在6379端口启动。"),
+    "在6379端口启动。"
+  );
+  // Fuzzy overlap (1-char ASR typo inside 12-char overlap)
+  assert.equal(
+    dedupeAsrOverlap("六家合计花费二十七块七毛二，两题综合总榜排名如下。", "两题综合总办排名如下，第一名是坤口。"),
+    "第一名是坤口。"
+  );
+  // Unrelated chunks stay completely untouched
+  assert.equal(
+    dedupeAsrOverlap("这一段讲前端交互设计。", "下一段开始聊数据库索引调优。"),
+    "下一段开始聊数据库索引调优。"
+  );
 });

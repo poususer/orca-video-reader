@@ -6,6 +6,7 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { assertPublicUrl, isPrivateIp } from "../core/net.js";
+import { ASR_OVERLAP_SECONDS, dedupeAsrOverlap } from "./asr.js";
 import { findBinaryInPath, probeCached } from "./probe.js";
 
 const execFileAsync = promisify(execFile);
@@ -347,47 +348,64 @@ export async function fetchViaYtDlp(rawSource, opts = {}) {
         const audioPath = path.join(tmpDir, audioFile);
         const chunkSec = Math.max(30, Number(opts.asrChunkSeconds) || 120);
         const maxSec = Math.max(chunkSec, Number(opts.maxAsrSeconds) || 3600);
+        const targetSec = durationSec > 0 ? Math.min(durationSec, maxSec) : maxSec;
+        const estSegs = Math.max(1, Math.ceil(targetSec / chunkSec));
         const chunkDir = path.join(tmpDir, "chunks");
         fs.mkdirSync(chunkDir, { recursive: true });
-        await opts.ffmpegService.run(
-          [
-            "-y",
-            "-i",
-            audioPath,
-            "-t",
-            String(maxSec),
-            "-vn",
-            "-ac",
-            "1",
-            "-ar",
-            "16000",
-            "-f",
-            "segment",
-            "-segment_time",
-            String(chunkSec),
-            "-c:a",
-            "pcm_s16le",
-            path.join(chunkDir, "chunk_%03d.wav"),
-          ],
-          { timeoutMs: 180_000 }
-        );
-        const chunks = fs
-          .readdirSync(chunkDir)
-          .filter((f) => f.endsWith(".wav"))
-          .sort();
         const parts = [];
         let lastEngine = "auto";
+        let prevRawText = "";
+        let segIdx = 0;
         const langHint = /[\u3040-\u30ff]/.test(title) ? "ja" : /[\uac00-\ud7af]/.test(title) ? "ko" : "auto";
-        for (let i = 0; i < chunks.length; i++) {
-          const pct = Math.min(85, Math.round(48 + (i / Math.max(1, chunks.length)) * 37));
-          emitProgress("asr", pct, `正在语音转写：第 ${i + 1} / ${chunks.length} 段（${formatStamp(i * chunkSec)}）…`);
-          const buf = fs.readFileSync(path.join(chunkDir, chunks[i]));
-          const res = await opts.asrService.recognize(buf, { filename: chunks[i], language: langHint });
+        for (let start = 0; start < targetSec; start += chunkSec) {
+          const remain = Math.ceil(targetSec - start);
+          if (remain < 1) break;
+          const isLast = start + chunkSec >= targetSec;
+          const segLen = isLast ? remain : Math.min(chunkSec + ASR_OVERLAP_SECONDS, remain);
+          const outWav = path.join(chunkDir, `chunk_${String(segIdx).padStart(3, "0")}.wav`);
+          const pct = Math.min(85, Math.round(48 + (segIdx / estSegs) * 37));
+          emitProgress("asr", pct, `正在语音转写：第 ${segIdx + 1} / ${estSegs} 段（${formatStamp(start)}）…`);
+          try {
+            await opts.ffmpegService.run(
+              [
+                "-y",
+                "-ss",
+                String(start),
+                "-i",
+                audioPath,
+                "-t",
+                String(segLen),
+                "-vn",
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-c:a",
+                "pcm_s16le",
+                outWav,
+              ],
+              { timeoutMs: 120_000 }
+            );
+          } catch {
+            if (durationSec <= 0 && segIdx > 0) break;
+            throw new Error(`FFmpeg 切分第 ${segIdx + 1} 段音频失败`);
+          }
+          if (!fs.existsSync(outWav)) break;
+          const buf = fs.readFileSync(outWav);
+          if (buf.length <= 1024 && segIdx > 0) break;
+          segIdx++;
+          const res = await opts.asrService.recognize(buf, { filename: path.basename(outWav), language: langHint });
           if (res?.engine) lastEngine = res.engine;
           const t = String(res?.text || "").trim();
-          if (t) parts.push(`[${formatStamp(i * chunkSec)}] ${t}`);
+          if (t) {
+            const stitched = prevRawText ? dedupeAsrOverlap(prevRawText, t) : t;
+            prevRawText = t;
+            parts.push(`[${formatStamp(start)}] ${stitched}`);
+          } else {
+            prevRawText = "";
+          }
         }
-        emitProgress("asr", 86, `语音转写完成（${chunks.length} 段）`);
+        emitProgress("asr", 86, `语音转写完成（${segIdx} 段）`);
         const asrText = parts.join("\n").trim();
         if (asrText) {
           return {
