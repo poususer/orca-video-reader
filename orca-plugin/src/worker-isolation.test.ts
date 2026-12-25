@@ -7,11 +7,14 @@ import * as main from './worker'
 
 test('worker library.show excludes comments/danmaku from cleanedContent and library.list filters arbitrary platforms', async () => {
   const prevDir = process.env.VIDEO_UNDERSTAND_DATA_DIR
+  const prevTextlib = process.env.TEXTLIB_ROOT
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vr-worker-iso-'))
+  const tmpTextlib = path.join(tmpDir, 'textlib')
   process.env.VIDEO_UNDERSTAND_DATA_DIR = tmpDir
+  process.env.TEXTLIB_ROOT = tmpTextlib
 
   try {
-    const seedRt = createStandaloneRuntime({ dataDir: tmpDir })
+    const seedRt = createStandaloneRuntime({ dataDir: tmpDir, textlibRoot: tmpTextlib })
     const bili = seedRt.textlib.ingest(
       {
         meta: {
@@ -80,6 +83,8 @@ test('worker library.show excludes comments/danmaku from cleanedContent and libr
   } finally {
     if (prevDir === undefined) delete process.env.VIDEO_UNDERSTAND_DATA_DIR
     else process.env.VIDEO_UNDERSTAND_DATA_DIR = prevDir
+    if (prevTextlib === undefined) delete process.env.TEXTLIB_ROOT
+    else process.env.TEXTLIB_ROOT = prevTextlib
     fs.rmSync(tmpDir, { recursive: true, force: true })
   }
 })

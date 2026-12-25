@@ -891,10 +891,54 @@ export async function biliSubtitle({ bvid, cid }, cookie = "", options = {}) {
   return { text: formatSubtitle(json?.body), language: String(picked?.lan || "") || null, lastSec: subtitleLastSec(json?.body), api };
 }
 
+function biliCdnRank(urlStr) {
+  try {
+    const host = new URL(urlStr).hostname.toLowerCase();
+    if (host.includes("mcdn.") || host.includes("pcdn.") || host.endsWith(".szbdyd.com") || host.endsWith(".mountaintoys.cn")) {
+      return 3;
+    }
+    if (host.endsWith(".bilivideo.com") || host === "bilivideo.com") return 0;
+    if (host.endsWith(".bilivideo.cn") || host === "bilivideo.cn") return 1;
+    if (host.endsWith(".akamaized.net")) return 2;
+    return 3;
+  } catch {
+    return 4;
+  }
+}
+
+/**
+ * Collects and orders candidate Bilibili DASH stream URLs so official UPOS CDNs
+ * (`upos-*.bilivideo.com`) are tried before flaky PCDN edge hosts (`*.mountaintoys.cn`, `*.mcdn.bilivideo.cn`).
+ */
+export function orderedBiliStreamUrls(track) {
+  const raw = [
+    track?.baseUrl || track?.base_url || "",
+    ...(Array.isArray(track?.backupUrls) ? track.backupUrls : []),
+    ...(Array.isArray(track?.backupUrl) ? track.backupUrl : []),
+    ...(Array.isArray(track?.backup_url) ? track.backup_url : []),
+  ];
+  const seen = new Set();
+  const unique = [];
+  for (const u of raw) {
+    if (typeof u !== "string" || !/^https?:\/\//i.test(u) || seen.has(u)) continue;
+    seen.add(u);
+    unique.push(u);
+  }
+  return unique
+    .map((url, idx) => ({ url, idx, rank: biliCdnRank(url) }))
+    .sort((a, b) => a.rank - b.rank || a.idx - b.idx)
+    .map((x) => x.url);
+}
+
 export async function biliPlayurl({ bvid, cid }, cookie = "", options = {}) {
   const data = await biliJson("/x/player/playurl", { bvid, cid, qn: 32, fnval: 16, fourk: 0 }, cookie, options);
+  const backupsOf = (x) =>
+    (Array.isArray(x?.backupUrl) ? x.backupUrl : Array.isArray(x?.backup_url) ? x.backup_url : []).filter(
+      (u) => typeof u === "string" && /^https?:\/\//i.test(u)
+    );
   const video = (data?.dash?.video || []).map((v) => ({
     baseUrl: v?.baseUrl || v?.base_url || "",
+    backupUrls: backupsOf(v),
     codecs: v?.codecs || "",
     width: Number(v?.width) || 0,
     height: Number(v?.height) || 0,
@@ -902,6 +946,7 @@ export async function biliPlayurl({ bvid, cid }, cookie = "", options = {}) {
   }));
   const audio = (data?.dash?.audio || []).map((a) => ({
     baseUrl: a?.baseUrl || a?.base_url || "",
+    backupUrls: backupsOf(a),
     bandwidth: Number(a?.bandwidth) || 0,
   }));
   return { video, audio };
@@ -1054,14 +1099,36 @@ export function createEngine({ ctx, cache, fetchImpl }) {
       if (inp.kind === "bilibili") {
         const info = meta.__info;
         const play = await biliPlayurl({ bvid: info.bvid, cid: meta.__cid || info.cid }, cookie(), { fetchImpl });
-        const audio = [...play.audio].sort((a, b) => (a.bandwidth || 0) - (b.bandwidth || 0))[0];
-        if (!audio?.baseUrl) throw classifyError(Object.assign(new Error("playurl 没有可用音轨"), { kind: "no-audio" }));
-        const dl = await downloadGuardedMedia(audio.baseUrl, tempPath("audio"), {
-          headers: biliRequestHeaders(cookie()),
-          maxBytes: Math.min(MEDIA_DOWNLOAD_MAX_BYTES, 200 * 1024 * 1024),
-          timeoutMs: 18e4,
-          fetchImpl,
-        });
+        const sortedAudio = [...play.audio].sort((a, b) => (a.bandwidth || 0) - (b.bandwidth || 0));
+        const seenUrls = new Set();
+        const candidates = [];
+        for (const track of sortedAudio) {
+          for (const u of orderedBiliStreamUrls(track)) {
+            if (seenUrls.has(u)) continue;
+            seenUrls.add(u);
+            candidates.push(u);
+            if (candidates.length >= 6) break;
+          }
+          if (candidates.length >= 6) break;
+        }
+        if (!candidates.length) throw classifyError(Object.assign(new Error("playurl 没有可用音轨"), { kind: "no-audio" }));
+        let dl = null;
+        let lastDlErr = null;
+        const reqHeaders = biliRequestHeaders(cookie());
+        for (const audioUrl of candidates) {
+          try {
+            dl = await downloadGuardedMedia(audioUrl, tempPath("audio"), {
+              headers: reqHeaders,
+              maxBytes: Math.min(MEDIA_DOWNLOAD_MAX_BYTES, 200 * 1024 * 1024),
+              timeoutMs: 18e4,
+              fetchImpl,
+            });
+            break;
+          } catch (e) {
+            lastDlErr = e;
+          }
+        }
+        if (!dl) throw lastDlErr || classifyError(Object.assign(new Error("B 站音频流下载失败"), { kind: "network" }));
         audioSrc = dl.path;
       } else {
         const src = inp.kind === "local" ? inp.path : meta.__localPath;

@@ -61,12 +61,15 @@ async function mountRealPanelAndWorker(
 
 test('e2e playbook (zero-mock worker): full library lifecycle — filter, overflow toggle, detail isolation, dedupe, and inline delete', async () => {
   const prevDir = process.env.VIDEO_UNDERSTAND_DATA_DIR
+  const prevTextlib = process.env.TEXTLIB_ROOT
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vr-e2e-lib-'))
+  const tmpTextlib = path.join(tmpDir, 'textlib')
   process.env.VIDEO_UNDERSTAND_DATA_DIR = tmpDir
+  process.env.TEXTLIB_ROOT = tmpTextlib
 
   try {
     // Seed 5 real records across 4 platforms (including a duplicate pair + prompt-injection comments/danmaku)
-    const rt = createStandaloneRuntime({ dataDir: tmpDir })
+    const rt = createStandaloneRuntime({ dataDir: tmpDir, textlibRoot: tmpTextlib })
     rt.updateSettings({ uiLanguage: 'zh' })
 
     rt.textlib.ingest(
@@ -198,7 +201,7 @@ test('e2e playbook (zero-mock worker): full library lifecycle — filter, overfl
       await view.press({ type: 'IconButton', label: /清理重复存档/ })
       assert.ok(view.find({ type: 'Text', text: /已清理 1 条重复存档/ }))
       assert.ok(view.find({ type: 'Text', text: /共 4 条/ }))
-      assert.equal(createStandaloneRuntime({ dataDir: tmpDir }).textlib.count(), 4)
+      assert.equal(createStandaloneRuntime({ dataDir: tmpDir, textlibRoot: tmpTextlib }).textlib.count(), 4)
 
       // 5. Inline delete of TikTok item -> moves to trash on disk (4 -> 3, platforms <= 3 -> overflow button hides!)
       const ttRow = view.find({ type: 'ListItem', label: 'TikTok Quick Tip SQLite WAL' })
@@ -210,7 +213,7 @@ test('e2e playbook (zero-mock worker): full library lifecycle — filter, overfl
       await view.press({ type: 'Button', text: '确认删除' })
       assert.ok(view.find({ type: 'Text', text: /共 3 条/ }))
       assert.equal(view.find({ type: 'IconButton', label: /展开其余/ }), null)
-      assert.equal(createStandaloneRuntime({ dataDir: tmpDir }).textlib.count(), 3)
+      assert.equal(createStandaloneRuntime({ dataDir: tmpDir, textlibRoot: tmpTextlib }).textlib.count(), 3)
 
       assert.deepEqual(view.errors, [])
       assert.deepEqual(view.warnings, [])
@@ -220,14 +223,18 @@ test('e2e playbook (zero-mock worker): full library lifecycle — filter, overfl
   } finally {
     if (prevDir === undefined) delete process.env.VIDEO_UNDERSTAND_DATA_DIR
     else process.env.VIDEO_UNDERSTAND_DATA_DIR = prevDir
+    if (prevTextlib === undefined) delete process.env.TEXTLIB_ROOT
+    else process.env.TEXTLIB_ROOT = prevTextlib
     fs.rmSync(tmpDir, { recursive: true, force: true })
   }
 })
 
 test('e2e playbook (zero-mock worker): settings per-platform key slots persist on disk with masked previews and never leak raw keys', async () => {
   const prevDir = process.env.VIDEO_UNDERSTAND_DATA_DIR
+  const prevTextlib = process.env.TEXTLIB_ROOT
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vr-e2e-settings-'))
   process.env.VIDEO_UNDERSTAND_DATA_DIR = tmpDir
+  process.env.TEXTLIB_ROOT = path.join(tmpDir, 'textlib')
 
   try {
     const session = await mountRealPanelAndWorker(tmpDir, 'auth')
@@ -280,6 +287,8 @@ test('e2e playbook (zero-mock worker): settings per-platform key slots persist o
   } finally {
     if (prevDir === undefined) delete process.env.VIDEO_UNDERSTAND_DATA_DIR
     else process.env.VIDEO_UNDERSTAND_DATA_DIR = prevDir
+    if (prevTextlib === undefined) delete process.env.TEXTLIB_ROOT
+    else process.env.TEXTLIB_ROOT = prevTextlib
     fs.rmSync(tmpDir, { recursive: true, force: true })
   }
 })

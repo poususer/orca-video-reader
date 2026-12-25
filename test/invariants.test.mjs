@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { atomicWriteJson } from "../src/core/fs-util.js";
+import { orderedBiliStreamUrls } from "../src/core/engine.js";
 import { sanitizeUntrusted, wrapUntrusted } from "../src/core/guard.js";
 import { isPrivateIp } from "../src/core/net.js";
 import { createTextLib, parseFrontMatter } from "../src/core/textlib.js";
@@ -427,4 +428,22 @@ test("settings security invariant: external edits and permission loosening on se
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test("Bilibili CDN ordering invariant: official UPOS mirrors precede flaky PCDN hosts while preserving fallbacks", () => {
+  const ordered = orderedBiliStreamUrls({
+    baseUrl: "https://b-abc.edge.mountaintoys.cn/stream.m4s",
+    backupUrls: [
+      "https://xy123.mcdn.bilivideo.cn/stream.m4s",
+      "https://upos-sz-mirrorcoso1.bilivideo.com/stream.m4s",
+      "https://upos-sz-mirrorcos.bilivideo.com/stream.m4s",
+      "https://upos-sz-mirrorcoso1.bilivideo.com/stream.m4s",
+    ],
+  });
+  assert.deepEqual(ordered, [
+    "https://upos-sz-mirrorcoso1.bilivideo.com/stream.m4s",
+    "https://upos-sz-mirrorcos.bilivideo.com/stream.m4s",
+    "https://b-abc.edge.mountaintoys.cn/stream.m4s",
+    "https://xy123.mcdn.bilivideo.cn/stream.m4s",
+  ]);
 });

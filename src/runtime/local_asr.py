@@ -56,7 +56,7 @@ def main():
     stream.accept_waveform(sr, samples)
     recognizer.decode_stream(stream)
     text = (stream.result.text or "").strip()
-    sys.stdout.write(json.dumps({"text": text}, ensure_ascii=False))
+    sys.stdout.write(json.dumps({"text": text}, ensure_ascii=True))
 
 
 if __name__ == "__main__":
