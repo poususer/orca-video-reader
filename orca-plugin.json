@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "video-reader",
   "name": "Video Reader",
-  "version": "0.4.8",
+  "version": "0.5.0",
   "license": "MIT",
   "description": "Read YouTube, X, TikTok, Bilibili, Douyin & 1000+ video sites into a searchable local note library with dual-mode ASR, built-in tool-less reader, and prompt-injection defense.",
   "repository": "https://github.com/poususer/orca-video-reader",
