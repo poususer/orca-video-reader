@@ -16,6 +16,7 @@ import {
   unregisterMcpFromOrcaBot
 } from '../../src/runtime/setup.js'
 import { sanitizeUntrusted, scanInjection } from '../../src/core/guard.js'
+import { DEFAULT_READER_PROMPT_GUIDE } from '../../src/runtime/reader.js'
 import type { LibraryItemSummary, OrcaBotSummary, StatusOutput } from './protocol'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -192,6 +193,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       textlibRoot: String(st.textlibRoot || ''),
       itemCount: Number(st.engine?.textlib?.items ?? 0),
       bridgeFallbackUrl: String(st.bridgeFallbackUrl || ''),
+      defaultReaderPrompt: DEFAULT_READER_PROMPT_GUIDE,
       mcp: { ...MCP_CONFIG_INFO, bots },
       settings: st.settings as StatusOutput['settings']
     }
@@ -203,12 +205,29 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { ok: true, settings: next as StatusOutput['settings'] }
   })
 
-  orca.panels.handle('video.understand', async ({ source, forceAsr }) => {
+  orca.panels.handle('video.understand', async ({ source, forceAsr, autoDistill }) => {
     const target = String(source || '').trim()
     if (!target) return { ok: false, message: '请粘贴 B 站 / 抖音链接或 BV 号' }
+    let lastPostedAt = 0
+    const onProgress = (p: { stage?: string; percent?: number; detail?: string }) => {
+      const now = Date.now()
+      const pct = Math.max(0, Math.min(100, Math.round(Number(p?.percent) || 0)))
+      if (pct < 100 && now - lastPostedAt < 120) return
+      lastPostedAt = now
+      orca.panels.post('video.progress', {
+        active: pct < 100,
+        percent: pct,
+        stage: String(p?.stage || 'working'),
+        detail: String(p?.detail || '')
+      })
+    }
     try {
       const rt = getRuntime()
-      const r = await rt.understand(target, { forceAsr: forceAsr === true })
+      const r = await rt.understand(target, {
+        forceAsr: forceAsr === true,
+        autoDistill: autoDistill === true,
+        onProgress
+      })
       orca.panels.post('library.changed', { itemCount: rt.textlib.count() })
       return {
         ok: true,
@@ -224,6 +243,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
     } catch (e: any) {
       return { ok: false, message: e?.message || '视频理解失败' }
+    } finally {
+      orca.panels.post('video.progress', { active: false, percent: 100, stage: 'done', detail: '' })
     }
   })
 

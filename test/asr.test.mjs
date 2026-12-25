@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { inferAsrProvider, listAsrModels, recognizeViaCloud } from "../src/runtime/asr.js";
+import { cleanAsrTranscriptText, inferAsrLanguage, inferAsrProvider, listAsrModels, recognizeViaCloud } from "../src/runtime/asr.js";
 
 const FAKE_WAV = Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(60, 1)]);
 
@@ -138,4 +138,16 @@ test("listAsrModels filters remote ASR models and falls back to presets cleanly"
   const dgRes = await listAsrModels({ provider: "deepgram", apiBase: "https://api.deepgram.com/v1" });
   assert.equal(dgRes.source, "preset");
   assert.ok(dgRes.models.includes("nova-3"));
+});
+
+test("cleanAsrTranscriptText strips SenseVoice event emojis and tags without harming normal text", () => {
+  const cleaned = cleanAsrTranscriptText("🎼阿里白嫖教程来了😔支持PING、ECHO和PX过期。😊<|zh|><|Speech|>直接看分！");
+  assert.equal(cleaned, "阿里白嫖教程来了 支持PING、ECHO和PX过期。直接看分！");
+});
+
+test("inferAsrLanguage picks zh for Chinese Bilibili/Douyin videos and respects Japanese/Korean/English", () => {
+  assert.equal(inferAsrLanguage({ platform: "bilibili", title: "不同的 harness 上的 deepseek 差多少" }), "zh");
+  assert.equal(inferAsrLanguage({ platform: "douyin", title: "SQLite 实战调优" }), "zh");
+  assert.equal(inferAsrLanguage({ platform: "bilibili", title: "日本語テスト動画" }), "ja");
+  assert.equal(inferAsrLanguage({ platform: "youtube", title: "Me at the zoo" }), "auto");
 });

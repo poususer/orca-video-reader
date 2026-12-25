@@ -1081,6 +1081,13 @@ export function createEngine({ ctx, cache, fetchImpl }) {
 
   async function runAsr(inp, meta, options, tried, chosen, tempPath) {
     const c = s();
+    const emitProgress = (stage, percent, detail = "") => {
+      try {
+        options.onProgress?.({ stage, percent, detail });
+      } catch {
+        // ignore progress callback errors
+      }
+    };
     const ff = makeRunner();
     if (!ff.available) {
       tried.push({ route: "asr", ok: false, note: "未找到 FFmpeg 服务" });
@@ -1097,6 +1104,7 @@ export function createEngine({ ctx, cache, fetchImpl }) {
     let audioSrc = "";
     try {
       if (inp.kind === "bilibili") {
+        emitProgress("download", 32, "正在下载 B 站音轨…");
         const info = meta.__info;
         const play = await biliPlayurl({ bvid: info.bvid, cid: meta.__cid || info.cid }, cookie(), { fetchImpl });
         const sortedAudio = [...play.audio].sort((a, b) => (a.bandwidth || 0) - (b.bandwidth || 0));
@@ -1156,12 +1164,25 @@ export function createEngine({ ctx, cache, fetchImpl }) {
       }
     }
 
+    const sampleTitle = `${String(meta.title || "")} ${String(meta.desc || "").slice(0, 240)}`;
+    const inferredLang =
+      options.language ||
+      c.asrLanguage ||
+      (/[\u3040-\u30ff]/.test(sampleTitle)
+        ? "ja"
+        : /[\uac00-\ud7af]/.test(sampleTitle)
+          ? "ko"
+          : /[\u4e00-\u9fff]/.test(sampleTitle) &&
+              (inp.kind === "bilibili" || meta.platform === "bilibili" || meta.platform === "抖音" || meta.platform === "douyin")
+            ? "zh"
+            : "auto");
+
     const recognizeChunk = async (wavBuf) => {
       let lastErr = null;
       for (let attempt = 0; attempt < 2; attempt++) {
         options.signal?.throwIfAborted?.();
         try {
-          const r = await asr.recognize({ read: async () => wavBuf }, false);
+          const r = await asr.recognize({ read: async () => wavBuf }, { language: inferredLang });
           const t = String(r?.text || "").trim();
           if (t) return { text: t, err: null };
           lastErr = new Error("语音识别返回为空");
@@ -1174,6 +1195,7 @@ export function createEngine({ ctx, cache, fetchImpl }) {
 
     const targetSec = totalDur > 0 ? Math.min(totalDur, maxSeconds) : maxSeconds;
     if (totalDur > 0 && targetSec <= chunkSeconds) {
+      emitProgress("asr", 52, `正在语音转写（约 ${Math.round(targetSec)} 秒）…`);
       let wav;
       try {
         wav = await extractAudioWav(ff.run, audioSrc, { startSec: 0, maxSeconds: Math.ceil(targetSec) });
@@ -1191,7 +1213,8 @@ export function createEngine({ ctx, cache, fetchImpl }) {
       });
       if (!ok) return null;
       chosen.add("asr");
-      return { text: res.text.slice(0, 12e4), source: "asr", language: options.language || c.asrLanguage || null };
+      emitProgress("asr", 86, "语音转写完成");
+      return { text: res.text.slice(0, 12e4), source: "asr", language: inferredLang === "auto" ? null : inferredLang };
     }
 
     const segTexts = [];
@@ -1199,10 +1222,18 @@ export function createEngine({ ctx, cache, fetchImpl }) {
     let failCount = 0;
     let totalSegs = 0;
     let lastChunkErr = null;
+    const estTotalSegs = Math.max(1, Math.ceil(targetSec / chunkSeconds));
     for (let start = 0; start < targetSec; start += chunkSeconds) {
       options.signal?.throwIfAborted?.();
       const segLen = Math.min(chunkSeconds, Math.ceil(targetSec - start));
       if (segLen < 1) break;
+      const segIdx = totalSegs + 1;
+      const pct = Math.min(85, Math.round(45 + ((segIdx - 1) / estTotalSegs) * 40));
+      emitProgress(
+        "asr",
+        pct,
+        `正在语音转写：第 ${segIdx} / ${estTotalSegs} 段（${formatSecStamp(start)}–${formatSecStamp(start + segLen)}）…`
+      );
       let wav;
       try {
         wav = await extractAudioWav(ff.run, audioSrc, { startSec: start, maxSeconds: segLen });
@@ -1238,7 +1269,8 @@ export function createEngine({ ctx, cache, fetchImpl }) {
     tried.push({ route: "asr", ok, note: noteParts.join("；") || "语音识别没有返回文字", ms: Date.now() - t0 });
     if (!ok) return null;
     chosen.add("asr");
-    return { text, source: "asr", language: options.language || c.asrLanguage || null };
+    emitProgress("asr", 86, `语音转写完成（${okCount}/${totalSegs} 段）`);
+    return { text, source: "asr", language: inferredLang === "auto" ? null : inferredLang };
   }
 
   async function resolveWebShort(inp) {

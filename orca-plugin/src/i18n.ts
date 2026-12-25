@@ -175,6 +175,12 @@ const DICT = {
     btnDistilling: '提纯中…',
     readerSavedTip: '已保存 · 阅读脑配置已更新',
     btnShowMore: (n: number) => `展开其余 ${n} 条`,
+    optAutoDistill: '抓取后自动 AI 提纯',
+    customPromptTitle: '自定义提纯提示词（可选）',
+    customPromptDesc: '留空则使用高密度默认提纯结构（核心结论 / 关键数据 / 避坑边界 / 时间戳）；防注入安全边界始终锁定不可覆盖。',
+    customPromptLabel: '提纯提示词',
+    btnResetPrompt: '恢复默认',
+    promptSavedTip: '已保存 · 提纯提示词已更新',
   },
   en: {
     subtitle: 'Turn videos into a searchable local note library',
@@ -339,6 +345,12 @@ const DICT = {
     btnDistilling: 'Distilling…',
     readerSavedTip: 'Saved · Reader updated',
     btnShowMore: (n: number) => `Show ${n} more`,
+    optAutoDistill: 'Auto AI distill after fetch',
+    customPromptTitle: 'Custom distill prompt (optional)',
+    customPromptDesc: 'Leave blank for the high-density default (key takeaway / data / pitfalls / timestamps). Prompt-injection guardrails always stay enforced.',
+    customPromptLabel: 'Distill prompt',
+    btnResetPrompt: 'Reset to default',
+    promptSavedTip: 'Saved · Distill prompt updated',
   },
 } as const
 

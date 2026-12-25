@@ -288,16 +288,19 @@ export function createStandaloneRuntime(overrides = {}) {
     };
   }
 
-  async function maybeAutoDistill(archive, chars, settings, injectionHint) {
+  async function maybeAutoDistill(archive, chars, settings, injectionHint, opts = {}) {
     if (!archive?.id) return null;
     const existing = loadDigest(textlibRoot, archive.id);
     if (existing) return existing;
     if (!settings?.readerMode || settings.readerMode === "off") return null;
     const threshold = Number(settings.workerThresholdChars) || 5000;
     const mode = settings.readMode || "auto";
-    const shouldRun = Boolean(injectionHint?.flagged) || mode === "worker" || (mode === "auto" && chars > threshold);
+    const wantAuto = opts.autoDistill === true || settings.autoDistill === true;
+    const shouldRun =
+      wantAuto || Boolean(injectionHint?.flagged) || mode === "worker" || (mode === "auto" && chars > threshold);
     if (!shouldRun) return null;
     try {
+      opts.onProgress?.({ stage: "distill", percent: 92, detail: "正在用内置阅读脑自动提纯…" });
       await distill(archive.id);
       return loadDigest(textlibRoot, archive.id);
     } catch (e) {
@@ -323,6 +326,7 @@ export function createStandaloneRuntime(overrides = {}) {
         forceAsr: opts.forceAsr === true,
         asrChunkSeconds: config.asrChunkSeconds,
         maxAsrSeconds: config.maxAsrSeconds,
+        onProgress: opts.onProgress,
         log: ctx.logger.warn,
       });
       const ingestResult = {
@@ -363,7 +367,9 @@ export function createStandaloneRuntime(overrides = {}) {
         : findArchiveForUrl(r.meta.sourceUrl, r.meta.title);
       const settings = loadUserSettings(dataRoot);
       const injectionHint = scanInjection(r.text);
-      const digestInfo = await maybeAutoDistill(archive, r.text.length, settings, injectionHint);
+      opts.onProgress?.({ stage: "archive", percent: 90, detail: "已入库，检查自动提纯…" });
+      const digestInfo = await maybeAutoDistill(archive, r.text.length, settings, injectionHint, opts);
+      opts.onProgress?.({ stage: "done", percent: 100, detail: "完成" });
       return {
         ok: true,
         via: "yt-dlp",
@@ -378,17 +384,21 @@ export function createStandaloneRuntime(overrides = {}) {
     }
 
     try {
+      opts.onProgress?.({ stage: "metadata", percent: 10, detail: "正在解析视频信息与平台字幕…" });
       const r = await engine.understand(target, {
         needsVisual: opts.needsVisual === true,
         saveFrames: opts.saveFrames === true,
         forceAsr: opts.forceAsr === true,
         skipBiliMatch: opts.skipBiliMatch === true,
+        onProgress: opts.onProgress,
       });
       const text = r?.transcript?.text ? String(r.transcript.text) : "";
       const archive = findArchiveForUrl(r?.meta?.sourceUrl || target, r?.meta?.title || "");
       const settings = loadUserSettings(dataRoot);
       const injectionHint = scanInjection(text);
-      const digestInfo = await maybeAutoDistill(archive, text.length, settings, injectionHint);
+      opts.onProgress?.({ stage: "archive", percent: 90, detail: "已入库，检查自动提纯…" });
+      const digestInfo = await maybeAutoDistill(archive, text.length, settings, injectionHint, opts);
+      opts.onProgress?.({ stage: "done", percent: 100, detail: "完成" });
       return {
         ok: true,
         via: "standalone",

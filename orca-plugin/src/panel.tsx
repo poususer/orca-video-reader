@@ -18,6 +18,7 @@ import {
   ListItem,
   Markdown,
   plugin,
+  Progress,
   read,
   Row,
   Select,
@@ -29,6 +30,7 @@ import {
   Tab,
   Tabs,
   Text,
+  Textarea,
   type PanelContext
 } from 'orca'
 import { getMessages, resolveUiLang, type ResolvedLang, type UiLanguagePref } from './i18n'
@@ -100,6 +102,8 @@ interface SettingsFormState {
   hasReaderApiKey: boolean
   readerApiKeyMasked: string
   readerApiKeysMasked: Record<string, string>
+  autoDistill: boolean
+  readerCustomPrompt: string
 }
 
 const DEFAULT_FORM: SettingsFormState = {
@@ -122,7 +126,9 @@ const DEFAULT_FORM: SettingsFormState = {
   readerReuseAsr: true,
   hasReaderApiKey: false,
   readerApiKeyMasked: '',
-  readerApiKeysMasked: {}
+  readerApiKeysMasked: {},
+  autoDistill: false,
+  readerCustomPrompt: ''
 }
 
 // --- Core Reactive State (consolidated single source of truth) ---
@@ -134,6 +140,7 @@ const resolvedLangAtom = derived<ResolvedLang>(() => resolveUiLang(read(formAtom
 const urlInput = atom('')
 const forceAsrAtom = atom(false)
 const fetching = atom(false)
+const fetchProgressAtom = atom<{ active: boolean; percent: number; stage: string; detail: string } | null>(null)
 const fetchResult = atom<UnderstandOutput | null>(null)
 
 const searchQuery = atom('')
@@ -229,7 +236,9 @@ function applySettings(s: ReadSettings): void {
     readerReuseAsr: s.readerReuseAsrKey !== false,
     hasReaderApiKey: Boolean(s.hasReaderApiKey),
     readerApiKeyMasked: s.readerApiKeyMasked || '',
-    readerApiKeysMasked: s.readerApiKeysMasked || {}
+    readerApiKeysMasked: s.readerApiKeysMasked || {},
+    autoDistill: s.autoDistill === true,
+    readerCustomPrompt: s.readerCustomPrompt || ''
   })
 }
 
@@ -296,7 +305,9 @@ async function saveReadSettings(patchOverride?: Partial<ReadSettings>): Promise<
     readerMode: patchOverride?.readerMode ?? f.readerMode,
     readerModel: (patchOverride?.readerModel ?? f.readerModel).trim(),
     readerApiBase: (patchOverride?.readerApiBase ?? f.readerApiBase).trim(),
-    readerReuseAsrKey: patchOverride?.readerReuseAsrKey ?? f.readerReuseAsr
+    readerReuseAsrKey: patchOverride?.readerReuseAsrKey ?? f.readerReuseAsr,
+    autoDistill: patchOverride?.autoDistill ?? f.autoDistill,
+    readerCustomPrompt: (patchOverride?.readerCustomPrompt ?? f.readerCustomPrompt).trim()
   }
   if (apiKey) patch.asrApiKey = apiKey
   if (readerApiKey) patch.readerApiKey = readerApiKey
@@ -318,7 +329,13 @@ async function saveReadSettings(patchOverride?: Partial<ReadSettings>): Promise<
   const m = getMessages(resolveUiLang((res.settings.uiLanguage as UiLanguagePref) || 'auto'))
   set(
     settingsSavedTip,
-    apiKey ? m.savedKeyTip : patchOverride?.readerMode ? m.readerSavedTip : m.savedThresholdTip(res.settings.workerThresholdChars)
+    apiKey
+      ? m.savedKeyTip
+      : patchOverride?.readerCustomPrompt !== undefined
+        ? m.promptSavedTip
+        : patchOverride?.readerMode
+          ? m.readerSavedTip
+          : m.savedThresholdTip(res.settings.workerThresholdChars)
   )
 }
 
@@ -437,10 +454,13 @@ async function runDistillCurrent(): Promise<void> {
 async function runUnderstand(forceAsr = false): Promise<void> {
   const source = read(urlInput).trim()
   if (!source) return
+  const f = read(formAtom)
+  const autoDistill = f.readerMode !== 'off' && f.autoDistill
   set(fetching, true)
+  set(fetchProgressAtom, { active: true, percent: 5, stage: 'start', detail: '' })
   set(fetchResult, null)
   try {
-    const res = await plugin.request('video.understand', { source, forceAsr }, { timeoutMs: 120_000 })
+    const res = await plugin.request('video.understand', { source, forceAsr, autoDistill }, { timeoutMs: 120_000 })
     set(fetchResult, res)
     if (res.ok) {
       set(urlInput, '')
@@ -448,6 +468,7 @@ async function runUnderstand(forceAsr = false): Promise<void> {
     }
   } finally {
     set(fetching, false)
+    set(fetchProgressAtom, null)
   }
 }
 
@@ -561,6 +582,18 @@ export function setup(ctx: PanelContext): void {
     }),
     plugin.on('auth.changed', () => {
       void refreshAll()
+    }),
+    plugin.on('video.progress', (payload) => {
+      if (!payload || payload.active === false) {
+        set(fetchProgressAtom, null)
+        return
+      }
+      set(fetchProgressAtom, {
+        active: true,
+        percent: Math.max(0, Math.min(100, Number(payload.percent) || 0)),
+        stage: String(payload.stage || ''),
+        detail: String(payload.detail || '')
+      })
     })
   )
   void refreshAll()
@@ -841,7 +874,29 @@ export default function Panel() {
                         {isFetching ? m.btnFetching : m.btnFetch}
                       </Button>
                     </Row>
-                    {isFetching ? <Spinner label={m.spinnerFetching} /> : null}
+                    {f.readerMode !== 'off' ? (
+                      <Switch
+                        label={m.optAutoDistill}
+                        checked={f.autoDistill}
+                        disabled={isFetching}
+                        onChange={(checked) => {
+                          patchForm({ autoDistill: checked })
+                          void saveReadSettings({ autoDistill: checked })
+                        }}
+                      />
+                    ) : null}
+                    {isFetching ? (
+                      read(fetchProgressAtom)?.detail ? (
+                        <Stack gap="xs">
+                          <Progress
+                            label={`${read(fetchProgressAtom)?.detail} (${read(fetchProgressAtom)?.percent ?? 0}%)`}
+                            value={read(fetchProgressAtom)?.percent ?? 0}
+                          />
+                        </Stack>
+                      ) : (
+                        <Spinner label={m.spinnerFetching} />
+                      )
+                    ) : null}
                     <Collapsible title={m.fetchOptionsLabel} defaultOpen={false}>
                       <Stack gap="xs">
                         <Switch label={m.optForceAsr} checked={read(forceAsrAtom)} onChange={(checked) => set(forceAsrAtom, checked)} />
@@ -1145,6 +1200,44 @@ export default function Panel() {
                               }}
                             />
                           </Stack>
+                          <Collapsible title={m.customPromptTitle} defaultOpen={Boolean(f.readerCustomPrompt)}>
+                            <Stack gap="xs">
+                              <Text size="xs" muted>{m.customPromptDesc}</Text>
+                              <Textarea
+                                label={m.customPromptLabel}
+                                labelHidden
+                                rows={5}
+                                placeholder={st?.defaultReaderPrompt || ''}
+                                value={f.readerCustomPrompt}
+                                onChange={(v) => patchForm({ readerCustomPrompt: v })}
+                              />
+                              <Row justify="between" align="center" gap="xs">
+                                <Row gap="xs" align="center">
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    icon="check"
+                                    onPress={() => void saveReadSettings({ readerCustomPrompt: read(formAtom).readerCustomPrompt })}
+                                  >
+                                    {m.btnSaveSettings}
+                                  </Button>
+                                  {f.readerCustomPrompt ? (
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      onPress={() => {
+                                        patchForm({ readerCustomPrompt: '' })
+                                        void saveReadSettings({ readerCustomPrompt: '' })
+                                      }}
+                                    >
+                                      {m.btnResetPrompt}
+                                    </Button>
+                                  ) : null}
+                                </Row>
+                                {read(settingsSavedTip) ? <Text muted size="xs">{read(settingsSavedTip)}</Text> : null}
+                              </Row>
+                            </Stack>
+                          </Collapsible>
                           {f.readerMode === 'http' ? (
                             <Row justify="between" align="center">
                               <Button size="sm" variant="outline" icon="check" onPress={() => void saveReadSettings()}>{m.btnSaveSettings}</Button>

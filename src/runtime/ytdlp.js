@@ -235,7 +235,16 @@ export async function fetchViaYtDlp(rawSource, opts = {}) {
     env: { ...process.env },
   };
 
+  const emitProgress = (stage, percent, detail = "") => {
+    try {
+      opts.onProgress?.({ stage, percent, detail });
+    } catch {
+      // ignore
+    }
+  };
+
   // Step 1: Fetch metadata JSON
+  emitProgress("metadata", 12, "正在获取视频信息…");
   const { stdout: jsonOut } = await execFileAsync(
     ytDlpBin,
     ["--dump-single-json", "--no-playlist", "--skip-download", "--no-warnings", "--", url],
@@ -272,6 +281,7 @@ export async function fetchViaYtDlp(rawSource, opts = {}) {
 
     // Step 2: Try platform subtitles first (0 video download, 0 ASR cost)
     if (subPick && /^[A-Za-z0-9][A-Za-z0-9._-]{0,23}$/.test(subPick.lang)) {
+      emitProgress("subtitle", 30, `正在拉取平台字幕（${subPick.lang}）…`);
       const subArgs = [
         "--no-playlist",
         "--skip-download",
@@ -312,6 +322,7 @@ export async function fetchViaYtDlp(rawSource, opts = {}) {
 
     // Step 3: Extract audio track and run dual-mode ASR (16kHz mono WAV chunks via ffmpeg)
     if (opts.asrService && typeof opts.asrService.recognize === "function" && opts.ffmpegService) {
+      emitProgress("download", 38, "正在提取音轨…");
       const audioArgs = [
         "--no-playlist",
         "--no-warnings",
@@ -366,13 +377,17 @@ export async function fetchViaYtDlp(rawSource, opts = {}) {
           .sort();
         const parts = [];
         let lastEngine = "auto";
+        const langHint = /[\u3040-\u30ff]/.test(title) ? "ja" : /[\uac00-\ud7af]/.test(title) ? "ko" : "auto";
         for (let i = 0; i < chunks.length; i++) {
+          const pct = Math.min(85, Math.round(48 + (i / Math.max(1, chunks.length)) * 37));
+          emitProgress("asr", pct, `正在语音转写：第 ${i + 1} / ${chunks.length} 段（${formatStamp(i * chunkSec)}）…`);
           const buf = fs.readFileSync(path.join(chunkDir, chunks[i]));
-          const res = await opts.asrService.recognize(buf, { filename: chunks[i] });
+          const res = await opts.asrService.recognize(buf, { filename: chunks[i], language: langHint });
           if (res?.engine) lastEngine = res.engine;
           const t = String(res?.text || "").trim();
           if (t) parts.push(`[${formatStamp(i * chunkSec)}] ${t}`);
         }
+        emitProgress("asr", 86, `语音转写完成（${chunks.length} 段）`);
         const asrText = parts.join("\n").trim();
         if (asrText) {
           return {

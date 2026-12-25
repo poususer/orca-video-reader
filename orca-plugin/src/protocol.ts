@@ -36,6 +36,8 @@ export interface ReadSettings {
   readerApiKeyMasked?: string
   readerApiKeysMasked?: Record<string, string>
   readerApiKey?: string
+  autoDistill?: boolean
+  readerCustomPrompt?: string
 }
 
 export interface ReaderCliStatus {
@@ -82,6 +84,7 @@ export interface StatusOutput {
   textlibRoot: string
   itemCount: number
   bridgeFallbackUrl: string
+  defaultReaderPrompt?: string
   mcp?: McpSetupInfo
   settings: ReadSettings
 }
@@ -125,7 +128,7 @@ declare module 'orca' {
       output: { ok: boolean; settings: ReadSettings }
     }
     'video.understand': {
-      input: { source: string; forceAsr?: boolean }
+      input: { source: string; forceAsr?: boolean; autoDistill?: boolean }
       output: UnderstandOutput
     }
     'library.list': {
@@ -185,5 +188,6 @@ declare module 'orca' {
   interface PluginPanelEvents {
     'library.changed': { itemCount: number }
     'auth.changed': { loggedIn: boolean; uname: string }
+    'video.progress': { active: boolean; percent: number; stage: string; detail?: string }
   }
 }

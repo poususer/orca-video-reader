@@ -14,6 +14,35 @@ const DEFAULT_MODEL_SUBDIR = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17
 
 export const ASR_PROVIDERS = ["openai", "dashscope", "deepgram", "volcengine"];
 
+// SenseVoice emits audio-event / emotion marker emojis (🎼, 😔, 😊, 👏, etc.) and optional <|tag|> tokens.
+const SENSEVOICE_EVENT_RE =
+  /(?:<\|[^|>]{1,24}\|>|[\u{1F3BC}\u{1F3B5}\u{1F3B6}\u{1F60A}\u{1F614}\u{1F621}\u{1F630}\u{1F922}\u{1F62E}\u{1F44F}\u{1F602}\u{1F622}\u{1F927}\u{1F637}\u{1F642}\u{1F61E}\u{1F620}\u{1F628}\u{1F632}\u{1F971}\u{1F604}\u{1F603}\u{1F606}\u{1F610}\u{1F615}\u{1F61F}\u{1F62D}\u{1F631}\u{1F4A4}\u{1F50A}\u{1F507}])/gu;
+
+export function cleanAsrTranscriptText(text) {
+  return String(text || "")
+    .replace(SENSEVOICE_EVENT_RE, " ")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\s+([，。！？；：、,.!?;:])/g, "$1")
+    .replace(/([，。！？；：、])\s+/g, "$1")
+    .trim();
+}
+
+/**
+ * Infers an ASR language hint to prevent multi-lingual models like SenseVoice
+ * from misclassifying embedded English tech terms inside Chinese videos as Japanese katakana.
+ */
+export function inferAsrLanguage({ platform = "", title = "", desc = "" } = {}) {
+  const sample = `${String(title || "")} ${String(desc || "").slice(0, 240)}`;
+  if (/[\u3040-\u30ff]/.test(sample)) return "ja";
+  if (/[\uac00-\ud7af]/.test(sample)) return "ko";
+  const hasCjk = /[\u4e00-\u9fff]/.test(sample);
+  const p = String(platform || "").toLowerCase();
+  if (hasCjk && (p === "bilibili" || p === "douyin" || p === "xiaohongshu" || p === "weibo")) {
+    return "zh";
+  }
+  return "auto";
+}
+
 export function pluginVenvPythonPath(dataRoot = "") {
   const root = dataRoot || path.join(os.homedir(), ".video-understand-mcp");
   return process.platform === "win32"
@@ -140,7 +169,7 @@ export function inferAsrProvider(cfg = {}) {
  * 1) OpenAI-compatible multipart /audio/transcriptions
  *    Supports SiliconFlow, Groq, OpenAI, Fireworks, and custom gateways.
  */
-async function recognizeViaOpenAiCompat(wavBuf, cfg, fetchImpl = fetch) {
+async function recognizeViaOpenAiCompat(wavBuf, cfg, fetchImpl = fetch, language = "auto") {
   const apiBase = String(cfg.asrApiBase || process.env.ASR_API_BASE || "https://api.siliconflow.cn/v1").replace(/\/+$/, "");
   const apiKey = String(cfg.asrApiKey || process.env.ASR_API_KEY || "").trim();
   const model = String(cfg.asrModel || process.env.ASR_MODEL || "FunAudioLLM/SenseVoiceSmall").trim();
@@ -149,6 +178,9 @@ async function recognizeViaOpenAiCompat(wavBuf, cfg, fetchImpl = fetch) {
   const form = new FormData();
   form.append("file", new Blob([wavBuf], { type: "audio/wav" }), "audio.wav");
   form.append("model", model);
+  if (language && language !== "auto") {
+    form.append("language", language);
+  }
 
   const res = await fetchImpl(`${apiBase}/audio/transcriptions`, {
     method: "POST",
@@ -165,9 +197,9 @@ async function recognizeViaOpenAiCompat(wavBuf, cfg, fetchImpl = fetch) {
   const ct = String(res.headers.get("content-type") || "");
   if (ct.includes("application/json")) {
     const json = await res.json();
-    return { text: String(json?.text || "").trim(), engine: `cloud:openai:${model}` };
+    return { text: cleanAsrTranscriptText(json?.text || ""), engine: `cloud:openai:${model}` };
   }
-  return { text: String(await res.text()).trim(), engine: `cloud:openai:${model}` };
+  return { text: cleanAsrTranscriptText(await res.text()), engine: `cloud:openai:${model}` };
 }
 
 /**
@@ -298,29 +330,32 @@ async function recognizeViaVolcengine(wavBuf, cfg, fetchImpl = fetch) {
   return { text, engine: `cloud:volcengine:${resourceId}` };
 }
 
-export async function recognizeViaCloud(wavBuf, cfg, fetchImpl = fetch) {
+export async function recognizeViaCloud(wavBuf, cfg, fetchImpl = fetch, language = "auto") {
   const provider = inferAsrProvider(cfg);
   if (provider === "dashscope") return recognizeViaDashScope(wavBuf, cfg, fetchImpl);
   if (provider === "deepgram") return recognizeViaDeepgram(wavBuf, cfg, fetchImpl);
   if (provider === "volcengine") return recognizeViaVolcengine(wavBuf, cfg, fetchImpl);
-  return recognizeViaOpenAiCompat(wavBuf, cfg, fetchImpl);
+  return recognizeViaOpenAiCompat(wavBuf, cfg, fetchImpl, language);
 }
 
-async function recognizeViaLocal(wavBuf, pythonBin, modelDir) {
+async function recognizeViaLocal(wavBuf, pythonBin, modelDir, language = "auto") {
   if (!pythonBin || !modelDir) {
     throw new Error("本机离线 ASR 未就绪（缺少 sherpa-onnx 或 SenseVoice 模型）");
   }
+  const langArg = ["zh", "en", "ja", "ko", "yue", "auto"].includes(String(language || "").toLowerCase())
+    ? String(language).toLowerCase()
+    : "auto";
   const tmpWav = path.join(os.tmpdir(), `vr-asr-${process.pid}-${Date.now()}-${randomBytes(4).toString("hex")}.wav`);
   try {
     fs.writeFileSync(tmpWav, wavBuf);
-    const { stdout } = await execFileAsync(pythonBin, [LOCAL_ASR_SCRIPT, modelDir, tmpWav, "auto"], {
+    const { stdout } = await execFileAsync(pythonBin, [LOCAL_ASR_SCRIPT, modelDir, tmpWav, langArg], {
       timeout: 300_000,
       maxBuffer: 16 * 1024 * 1024,
       windowsHide: true,
       env: { ...process.env, PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" },
     });
     const parsed = JSON.parse(String(stdout || "{}").trim());
-    return { text: String(parsed?.text || "").trim(), engine: "local:sense-voice-int8" };
+    return { text: cleanAsrTranscriptText(parsed?.text || ""), engine: "local:sense-voice-int8" };
   } finally {
     try {
       fs.unlinkSync(tmpWav);
@@ -360,7 +395,7 @@ export function createAsrService({ dataRoot, getSettings, pythonPath = "", model
     };
   }
 
-  async function recognize(input) {
+  async function recognize(input, opts = {}) {
     const wavBuf = Buffer.isBuffer(input)
       ? input
       : typeof input?.read === "function"
@@ -370,29 +405,32 @@ export function createAsrService({ dataRoot, getSettings, pythonPath = "", model
       throw new Error("无效的 WAV 音频数据");
     }
 
+    const language = typeof opts === "object" && opts && typeof opts.language === "string" && opts.language.trim()
+      ? opts.language.trim()
+      : "auto";
     const st = getSettings ? getSettings() : {};
     const mode = st.asrMode || "auto";
     const apiKey = String(st.asrApiKey || process.env.ASR_API_KEY || "").trim();
     const local = resolveLocal();
 
     if (mode === "cloud") {
-      return recognizeViaCloud(wavBuf, st, fetchImpl);
+      return recognizeViaCloud(wavBuf, st, fetchImpl, language);
     }
     if (mode === "local") {
-      return recognizeViaLocal(wavBuf, local.pythonBin, local.modelDir);
+      return recognizeViaLocal(wavBuf, local.pythonBin, local.modelDir, language);
     }
     if (apiKey) {
       try {
-        return await recognizeViaCloud(wavBuf, st, fetchImpl);
+        return await recognizeViaCloud(wavBuf, st, fetchImpl, language);
       } catch (cloudErr) {
         if (local.ready) {
-          return recognizeViaLocal(wavBuf, local.pythonBin, local.modelDir);
+          return recognizeViaLocal(wavBuf, local.pythonBin, local.modelDir, language);
         }
         throw cloudErr;
       }
     }
     if (local.ready) {
-      return recognizeViaLocal(wavBuf, local.pythonBin, local.modelDir);
+      return recognizeViaLocal(wavBuf, local.pythonBin, local.modelDir, language);
     }
     throw new Error("未配置云端 ASR Key，且本机离线 SenseVoice 模型未就绪");
   }
