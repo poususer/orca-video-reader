@@ -904,17 +904,6 @@ export default function Panel() {
                         {isFetching ? m.btnFetching : m.btnFetch}
                       </Button>
                     </Row>
-                    {f.readerMode !== 'off' ? (
-                      <Switch
-                        label={m.optAutoDistill}
-                        checked={f.autoDistill}
-                        disabled={isFetching}
-                        onChange={(checked) => {
-                          patchForm({ autoDistill: checked })
-                          void saveReadSettings({ autoDistill: checked })
-                        }}
-                      />
-                    ) : null}
                     {isFetching ? (
                       read(fetchProgressAtom)?.detail ? (
                         <Stack gap="xs">
@@ -929,6 +918,17 @@ export default function Panel() {
                     ) : null}
                     <Collapsible title={m.fetchOptionsLabel} defaultOpen={false}>
                       <Stack gap="xs">
+                        {f.readerMode !== 'off' ? (
+                          <Switch
+                            label={m.optAutoDistill}
+                            checked={f.autoDistill}
+                            disabled={isFetching}
+                            onChange={(checked) => {
+                              patchForm({ autoDistill: checked })
+                              void saveReadSettings({ autoDistill: checked })
+                            }}
+                          />
+                        ) : null}
                         <Switch label={m.optForceAsr} checked={read(forceAsrAtom)} onChange={(checked) => set(forceAsrAtom, checked)} />
                         <Switch
                           label={m.optComments}
