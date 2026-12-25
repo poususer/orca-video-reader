@@ -700,7 +700,7 @@ test('digest tab: prompt editor lives inline and distill status tip clears when 
   // Inline custom prompt editor inside AI Digest tab
   await view.press({ type: 'Button', text: '提示词' })
   await view.type({ type: 'Textarea', label: '提纯提示词' }, '只输出三条核心结论')
-  await view.press({ type: 'Button', text: '保存设置' })
+  await view.press({ type: 'Button', text: '保存' })
   assert.equal(savedPatches[savedPatches.length - 1]?.readerCustomPrompt, '只输出三条核心结论')
 
   // Return to list and open doc B -> doc A's distill tip MUST NOT leak to doc B!

@@ -1080,7 +1080,7 @@ export default function Panel() {
                                 {promptOpen ? (
                                   <>
                                     <Box padding="md" background="muted">
-                                      <Stack gap="xs">
+                                      <Stack gap="sm">
                                         <Text size="xs" muted>{m.customPromptDesc}</Text>
                                         <Textarea
                                           label={m.customPromptLabel}
@@ -1091,19 +1091,8 @@ export default function Panel() {
                                           onChange={(v) => patchForm({ readerCustomPrompt: v })}
                                         />
                                         <Row justify="between" align="center" gap="xs">
+                                          <Box>{read(promptTipAtom) ? <Text size="xs" tone="success">{read(promptTipAtom)}</Text> : null}</Box>
                                           <Row gap="xs" align="center">
-                                            <Button
-                                              size="xs"
-                                              variant="solid"
-                                              tone="accent"
-                                              icon="check"
-                                              onPress={async () => {
-                                                await saveReadSettings({ readerCustomPrompt: read(formAtom).readerCustomPrompt })
-                                                set(promptTipAtom, m.promptSavedTip)
-                                              }}
-                                            >
-                                              {m.btnSaveSettings}
-                                            </Button>
                                             {f.readerCustomPrompt ? (
                                               <Button
                                                 size="xs"
@@ -1117,8 +1106,18 @@ export default function Panel() {
                                                 {m.btnResetPrompt}
                                               </Button>
                                             ) : null}
+                                            <Button
+                                              size="xs"
+                                              variant="outline"
+                                              icon="check"
+                                              onPress={async () => {
+                                                await saveReadSettings({ readerCustomPrompt: read(formAtom).readerCustomPrompt })
+                                                set(promptTipAtom, m.promptSavedTip)
+                                              }}
+                                            >
+                                              {m.btnSavePrompt}
+                                            </Button>
                                           </Row>
-                                          {read(promptTipAtom) ? <Text size="xs" tone="success">{read(promptTipAtom)}</Text> : null}
                                         </Row>
                                       </Stack>
                                     </Box>
@@ -1259,9 +1258,9 @@ export default function Panel() {
                         value={f.readerMode}
                         options={[
                           { value: 'off', label: lang === 'en' ? 'Off' : '关闭' },
-                          { value: 'cli_codex', label: lang === 'en' ? `Codex CLI${st?.readerClis?.codex?.ready ? ' ✓' : ' (not found)'}` : `本机 Codex 套餐${st?.readerClis?.codex?.ready ? ' ✓' : '（未检测到）'}` },
-                          { value: 'cli_agy', label: lang === 'en' ? `Antigravity CLI${st?.readerClis?.agy?.ready ? ' ✓' : ' (not found)'}` : `本机 Antigravity 套餐${st?.readerClis?.agy?.ready ? ' ✓' : '（未检测到）'}` },
-                          { value: 'cli_claude', label: lang === 'en' ? `Claude Code CLI${st?.readerClis?.claude?.ready ? ' ✓' : ' (not found)'}` : `本机 Claude 套餐${st?.readerClis?.claude?.ready ? ' ✓' : '（未检测到）'}` },
+                          { value: 'cli_codex', label: lang === 'en' ? `Codex CLI${st?.readerClis?.codex?.ready ? '' : ' (not found)'}` : `本机 Codex 套餐${st?.readerClis?.codex?.ready ? '' : '（未检测到）'}` },
+                          { value: 'cli_agy', label: lang === 'en' ? `Antigravity CLI${st?.readerClis?.agy?.ready ? '' : ' (not found)'}` : `本机 Antigravity 套餐${st?.readerClis?.agy?.ready ? '' : '（未检测到）'}` },
+                          { value: 'cli_claude', label: lang === 'en' ? `Claude Code CLI${st?.readerClis?.claude?.ready ? '' : ' (not found)'}` : `本机 Claude 套餐${st?.readerClis?.claude?.ready ? '' : '（未检测到）'}` },
                           { value: 'http', label: 'HTTP API' }
                         ]}
                         onChange={(v) => {
