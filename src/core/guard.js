@@ -308,26 +308,78 @@ const DANGEROUS_LINK_SCHEME_RE = /^(?:javascript|data|vbscript|file)\s*:/i;
  * - 默认只中和「危险协议」链接（javascript:/data:/vbscript:/file:），保留安全 Markdown 链接。
  * - opts.all=true 时中和所有链接语法（用于单行元数据），只保留文字。
  */
+function decodeEntityChars(raw) {
+  return String(raw || "")
+    .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => {
+      const cp = parseInt(hex, 16);
+      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+    })
+    .replace(/&#(\d+);?/g, (_, dec) => {
+      const cp = parseInt(dec, 10);
+      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+    })
+    .replace(/&(colon|tab|newline|amp);/gi, (_, name) => {
+      const n = name.toLowerCase();
+      if (n === "colon") return ":";
+      if (n === "amp") return "&";
+      return "";
+    });
+}
+
+function isDangerousLinkTarget(rawTarget) {
+  let t = String(rawTarget || "").trim();
+  if (t.startsWith("<")) {
+    const gt = t.indexOf(">");
+    t = gt !== -1 ? t.slice(1, gt) : t.slice(1);
+  }
+  let decoded = t;
+  for (let pass = 0; pass < 2; pass++) {
+    const next = decodeEntityChars(decoded);
+    if (next === decoded) break;
+    decoded = next;
+  }
+  const compact = decoded.replace(/[\s\u0000-\u001F\u007F]+/g, "");
+  return DANGEROUS_LINK_SCHEME_RE.test(compact);
+}
+
 function neutralizeMarkdownLinksLinear(input, opts = {}) {
   const all = opts.all === true;
   if (!input.includes("](") && !input.includes("][") && !input.includes("]:")) {
     return input;
   }
 
+  const lines = input.split("\n");
   const dangerousRefs = new Set();
-  if (!all) {
-    for (const line of input.split("\n")) {
-      const def = line.match(/^\s{0,3}\[([^\]\n]{1,128})\]:\s*(\S+)/);
-      if (def && DANGEROUS_LINK_SCHEME_RE.test(def[2])) {
-        dangerousRefs.add(def[1].trim().toLowerCase());
+  const defLineDrop = new Set();
+  for (let idx = 0; idx < lines.length; idx++) {
+    const mSame = lines[idx].match(/^\s{0,3}\[([^\]\n]{1,128})\]:\s*(\S.*)?$/);
+    if (!mSame) continue;
+    const refId = mSame[1].trim().toLowerCase();
+    let targetToken = (mSame[2] || "").trim();
+    let targetLineIdx = idx;
+    if (!targetToken && idx + 1 < lines.length) {
+      const nextTrim = lines[idx + 1].trim();
+      if (nextTrim && !/^\s{0,3}\[[^\]\n]+\]:/.test(lines[idx + 1])) {
+        targetToken = nextTrim;
+        targetLineIdx = idx + 1;
       }
+    }
+    if (!targetToken) continue;
+    const dest = targetToken.startsWith("<")
+      ? targetToken.slice(0, targetToken.indexOf(">") === -1 ? targetToken.length : targetToken.indexOf(">") + 1)
+      : targetToken.split(/\s+/)[0];
+    if (all || isDangerousLinkTarget(dest)) {
+      dangerousRefs.add(refId);
+      defLineDrop.add(idx);
+      defLineDrop.add(targetLineIdx);
     }
   }
 
   const parts = [];
   let pos = 0;
   const len = input.length;
-  let changed = false;
+  let changed = defLineDrop.size > 0;
+  let cachedCloseParen = -2;
 
   while (pos < len) {
     const open = input.indexOf("[", pos);
@@ -336,7 +388,6 @@ function neutralizeMarkdownLinksLinear(input, opts = {}) {
       break;
     }
     if (open > 0 && input.charCodeAt(open - 1) === 92) {
-      // '\['
       parts.push(input.slice(pos, open + 1));
       pos = open + 1;
       continue;
@@ -347,17 +398,14 @@ function neutralizeMarkdownLinksLinear(input, opts = {}) {
     for (let i = open + 1; i < scanLimit; i++) {
       const code = input.charCodeAt(i);
       if (code === 92 && i + 1 < scanLimit) {
-        // '\\'
         i++;
         continue;
       }
       if (code === 91) {
-        // '['
         depth++;
         continue;
       }
       if (code === 93) {
-        // ']'
         if (depth === 0) {
           close = i;
           break;
@@ -373,12 +421,26 @@ function neutralizeMarkdownLinksLinear(input, opts = {}) {
     const nextCode = input.charCodeAt(close + 1);
 
     if (nextCode === 40) {
-      // '(' : inline link [label](target)
+      // '(' : inline link [label](target)，允许目标含换行（限 2048 字符）防 \njavascript: 绕过；
+      // 用单调递增缓存 cachedCloseParen 避免对海量未闭合 `[a](` 对抗输入重复扫到文件尾。
+      if (cachedCloseParen !== -1 && cachedCloseParen < close + 2) {
+        cachedCloseParen = input.indexOf(")", close + 2);
+      }
+      if (cachedCloseParen === -1 || cachedCloseParen - (close + 2) > 2048) {
+        parts.push(input.slice(pos, close + 2));
+        pos = close + 2;
+        continue;
+      }
       let closeParen = -1;
       let i = close + 2;
       let parenDepth = 0;
-      while (i < len) {
+      const parenLimit = Math.min(len, close + 2 + 2048);
+      while (i < parenLimit) {
         const code = input.charCodeAt(i);
+        if (code === 92 && i + 1 < parenLimit) {
+          i += 2;
+          continue;
+        }
         if (code === 40) {
           parenDepth++;
         } else if (code === 41) {
@@ -388,16 +450,15 @@ function neutralizeMarkdownLinksLinear(input, opts = {}) {
           }
           parenDepth--;
         }
-        if (code === 10 || code === 13) break;
         i++;
       }
       if (closeParen === -1) {
-        parts.push(input.slice(pos, i));
-        pos = i;
+        parts.push(input.slice(pos, close + 2));
+        pos = close + 2;
         continue;
       }
       const target = input.slice(close + 2, closeParen).trim();
-      if (all || DANGEROUS_LINK_SCHEME_RE.test(target)) {
+      if (all || isDangerousLinkTarget(target)) {
         if (open > pos) parts.push(input.slice(pos, open));
         parts.push(input.slice(open + 1, close));
         pos = closeParen + 1;
@@ -410,7 +471,7 @@ function neutralizeMarkdownLinksLinear(input, opts = {}) {
     }
 
     if (nextCode === 91) {
-      // '[' : reference link [label][ref]
+      // '[' : reference link [label][ref] / [label][]
       let closeRef = -1;
       const refLimit = Math.min(len, close + 2 + 128);
       for (let i = close + 2; i < refLimit; i++) {
@@ -436,6 +497,18 @@ function neutralizeMarkdownLinksLinear(input, opts = {}) {
       }
     }
 
+    // Shortcut reference link [click] (排除定义行 [click]:)
+    if (nextCode !== 58 && dangerousRefs.size > 0) {
+      const refId = input.slice(open + 1, close).trim().toLowerCase();
+      if (dangerousRefs.has(refId)) {
+        if (open > pos) parts.push(input.slice(pos, open));
+        parts.push(input.slice(open + 1, close));
+        pos = close + 1;
+        changed = true;
+        continue;
+      }
+    }
+
     parts.push(input.slice(pos, close + 1));
     pos = close + 1;
   }
@@ -444,20 +517,101 @@ function neutralizeMarkdownLinksLinear(input, opts = {}) {
 
   let out = parts.join("");
 
-  if (dangerousRefs.size > 0 || all) {
-    out = out
-      .split("\n")
-      .map((line) => {
-        const def = line.match(/^\s{0,3}\[([^\]\n]{1,128})\]:\s*\S+/);
-        if (!def) return line;
+  if (defLineDrop.size > 0 || all) {
+    const outLines = out.split("\n");
+    const kept = [];
+    for (let idx = 0; idx < outLines.length; idx++) {
+      const line = outLines[idx];
+      const def = line.match(/^\s{0,3}\[([^\]\n]{1,128})\]:\s*(\S.*)?$/);
+      if (def) {
         const refId = def[1].trim().toLowerCase();
-        if (all || dangerousRefs.has(refId)) return "";
-        return line;
-      })
-      .join("\n");
+        const hasInlineTarget = Boolean((def[2] || "").trim());
+        if (all || dangerousRefs.has(refId)) {
+          if (
+            !hasInlineTarget &&
+            idx + 1 < outLines.length &&
+            outLines[idx + 1].trim() &&
+            !/^\s{0,3}\[[^\]\n]+\]:/.test(outLines[idx + 1])
+          ) {
+            idx++;
+          }
+          continue;
+        }
+      }
+      kept.push(line);
+    }
+    out = kept.join("\n");
   }
 
   return out;
+}
+
+function escapeAngleOutsideCodeLinear(input) {
+  if (!input || !input.includes("<")) return input;
+  const lines = input.split("\n");
+  const outLines = [];
+  let inFence = false;
+  let fenceChar = "";
+  let fenceLen = 0;
+
+  for (const line of lines) {
+    const fenceMatch = line.match(/^\s{0,3}(`{3,}|~{3,})/);
+    if (!inFence) {
+      if (fenceMatch) {
+        inFence = true;
+        fenceChar = fenceMatch[1][0];
+        fenceLen = fenceMatch[1].length;
+        outLines.push(line);
+        continue;
+      }
+      if (!line.includes("<")) {
+        outLines.push(line);
+        continue;
+      }
+      if (!line.includes("`")) {
+        outLines.push(line.replace(/</g, "&lt;"));
+        continue;
+      }
+      let out = "";
+      let i = 0;
+      const n = line.length;
+      while (i < n) {
+        if (line[i] === "`") {
+          let ticks = 0;
+          while (i + ticks < n && line[i + ticks] === "`") ticks++;
+          const closeStr = "`".repeat(ticks);
+          let closeIdx = line.indexOf(closeStr, i + ticks);
+          while (
+            closeIdx !== -1 &&
+            ((closeIdx > 0 && line[closeIdx - 1] === "`") ||
+              (closeIdx + ticks < n && line[closeIdx + ticks] === "`"))
+          ) {
+            closeIdx = line.indexOf(closeStr, closeIdx + 1);
+          }
+          if (closeIdx !== -1) {
+            out += line.slice(i, closeIdx + ticks);
+            i = closeIdx + ticks;
+            continue;
+          }
+          out += line.slice(i, i + ticks);
+          i += ticks;
+          continue;
+        }
+        out += line[i] === "<" ? "&lt;" : line[i];
+        i++;
+      }
+      outLines.push(out);
+    } else {
+      outLines.push(line);
+      const closeRe = new RegExp(`^\\s{0,3}${fenceChar}{${fenceLen},}\\s*$`);
+      if (closeRe.test(line)) {
+        inFence = false;
+        fenceChar = "";
+        fenceLen = 0;
+      }
+    }
+  }
+  return outLines.join("\n");
 }
 
 /**
@@ -486,9 +640,7 @@ export function sanitizeUntrusted(raw) {
   text = text.replace(CONTROL_RE, "");
   text = neutralizeMarkdownImagesLinear(text);
   text = neutralizeMarkdownLinksLinear(text);
-  // 白名单收口：正文只保留纯文本与安全 Markdown，其余任何尖括号标签一律转义，
-  // 从源头阻断 <video>/<meta>/<object>/<embed>/<details>/<marquee> 与 onerror=/onload= 等活性向量。
-  text = text.replace(/</g, "&lt;");
+  text = escapeAngleOutsideCodeLinear(text);
 
   return { text, strippedHidden };
 }

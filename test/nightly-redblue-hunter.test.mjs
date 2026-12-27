@@ -76,6 +76,24 @@ test("回归：sanitizeUntrusted 白名单收口，非白名单标签与 javascr
   assert.equal(sanitizeUntrusted("[点我](data:text/html;base64,PHNjcmlwdD4=)").text, "点我");
   assert.equal(sanitizeUntrusted("[点我](vbscript:msgbox(1))").text, "点我");
   assert.equal(sanitizeUntrusted("[官方文档](https://example.com/docs)").text, "[官方文档](https://example.com/docs)");
+
+  // 审查回归：实体编码、换行 scheme、尖括号定义、shortcut 引用与跨行定义全部中和
+  assert.equal(sanitizeUntrusted("[x](javascript&#58;alert(1))").text, "x");
+  assert.equal(sanitizeUntrusted("[x](&#106;avascript:alert(1))").text, "x");
+  assert.equal(sanitizeUntrusted("[点我](\njavascript:alert(1))").text, "点我");
+  assert.ok(!neutralizeInline("[点我](\njavascript:alert(1))").includes("javascript:"));
+  const refAttack1 = "[click]\n\n[click]: javascript:alert(1)";
+  assert.ok(!sanitizeUntrusted(refAttack1).text.includes("javascript:"));
+  assert.equal(sanitizeUntrusted(refAttack1).text.trim(), "click");
+  const refAttack2 = "[r][r]\n\n[r]:\n  <javascript:alert(1)>";
+  assert.ok(!sanitizeUntrusted(refAttack2).text.includes("javascript:"));
+
+  // 审查回归：围栏代码块与行内代码中的 `<` 不被破坏
+  const codeDoc = "行内 `a < b && c > d` 保留\n```js\nif (a < b && c > d) return 1;\n```\n正文 <video onerror=1>";
+  const cleanedCode = sanitizeUntrusted(codeDoc).text;
+  assert.ok(cleanedCode.includes("`a < b && c > d`"));
+  assert.ok(cleanedCode.includes("if (a < b && c > d) return 1;"));
+  assert.ok(cleanedCode.includes("&lt;video onerror=1>"));
 });
 
 test("回归：scanInjection 先归一化全角/同形字符，告警层不再被 ＩＧＮＯＲＥ 绕过", () => {
