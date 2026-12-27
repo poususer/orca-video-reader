@@ -146,6 +146,18 @@ test("回归：sanitizeUntrusted 白名单收口，非白名单标签与 javascr
   assert.ok(!sanitizeUntrusted(mlDef3).text.includes("javascript:"));
   assert.equal(sanitizeUntrusted(mlDef3).text.trim(), "a b");
 
+  // 999 字符单行/跨行引用定义（CommonMark 上限）与实体编码目标均须识别并移除
+  const ref999Shortcut = `[${lbl999}]\n\n[${lbl999}]: javascript:alert(1)`;
+  assert.ok(!sanitizeUntrusted(ref999Shortcut).text.includes("javascript:"));
+  assert.equal(sanitizeUntrusted(ref999Shortcut).text.trim(), lbl999);
+  const ref999Full = `[click][${lbl999}]\n\n[${lbl999}]: javascript&#58;alert(1)`;
+  assert.ok(!sanitizeUntrusted(ref999Full).text.includes("javascript"));
+  assert.equal(sanitizeUntrusted(ref999Full).text.trim(), "click");
+  const ref999Ml = `${"a".repeat(500)}\n${"b".repeat(498)}`;
+  const ref999MlDoc = `[click][${"a".repeat(500)} ${"b".repeat(498)}]\n\n[${ref999Ml}]: javascript:alert(1)`;
+  assert.ok(!sanitizeUntrusted(ref999MlDoc).text.includes("javascript:"));
+  assert.equal(sanitizeUntrusted(ref999MlDoc).text.trim(), "click");
+
   const longLeadSpaceLink = `[x](${" ".repeat(2100)}javascript:alert(1))`;
   assert.ok(!sanitizeUntrusted(longLeadSpaceLink).text.includes("[x]("));
 

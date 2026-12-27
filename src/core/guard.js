@@ -369,9 +369,9 @@ function stripDangerousRefDefsLinear(input, all) {
       spaces++;
     }
     if (i < len && input.charCodeAt(i) === 91) {
-      // '[' 开头，扫描最多 999 字符的标签（允许换行与转义，禁止空行与未转义 '['）
+      // '[' 开头，扫描最多 999 字符的标签（允许换行与转义，禁止空行与未转义 '['；labelLimit 含闭合 ']' 位）
       const labelStart = i + 1;
-      const labelLimit = Math.min(len, labelStart + 999);
+      const labelLimit = Math.min(len, labelStart + 1000);
       let j = labelStart;
       let closeBracket = -1;
       let invalid = false;
