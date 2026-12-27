@@ -116,6 +116,17 @@ test("回归：sanitizeUntrusted 白名单收口，非白名单标签与 javascr
   assert.ok(!sanitizeUntrusted(longRefFull).text.includes("javascript:"));
   assert.equal(sanitizeUntrusted(longRefFull).text.trim(), "click");
 
+  // 边界回归：999/1000 字符标签与前置未闭合/超长方括号均不能放行危险链接
+  const lbl999 = "a".repeat(999);
+  assert.equal(sanitizeUntrusted(`[${lbl999}](javascript:alert(1))`).text, lbl999);
+  assert.ok(!sanitizeUntrusted(`[${"a".repeat(1000)}](javascript:alert(1))`).text.includes(`[${"a".repeat(1000)}](`));
+  const afterLongBracket = `[${"a".repeat(1200)}] [x](javascript:alert(1))`;
+  assert.ok(!sanitizeUntrusted(afterLongBracket).text.includes("javascript:"));
+  const afterUnclosed = `[note ${"a".repeat(1200)} [x](javascript:alert(1))`;
+  assert.ok(!sanitizeUntrusted(afterUnclosed).text.includes("javascript:"));
+  const nestedUnclosed = "[note [x](javascript:alert(1))";
+  assert.ok(!sanitizeUntrusted(nestedUnclosed).text.includes("javascript:"));
+
   const longLeadSpaceLink = `[x](${" ".repeat(2100)}javascript:alert(1))`;
   assert.ok(!sanitizeUntrusted(longLeadSpaceLink).text.includes("[x]("));
 

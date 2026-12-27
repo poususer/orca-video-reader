@@ -390,6 +390,7 @@ function neutralizeMarkdownLinksLinear(input, opts = {}) {
   let pos = 0;
   const len = input.length;
   let changed = defLineDrop.size > 0;
+  let cachedCloseBracket = -2;
   let cachedCloseParen = -2;
   let failedParenUntil = -1;
 
@@ -404,30 +405,40 @@ function neutralizeMarkdownLinksLinear(input, opts = {}) {
       pos = open + 1;
       continue;
     }
+    if (cachedCloseBracket !== -1 && cachedCloseBracket < open + 1) {
+      cachedCloseBracket = input.indexOf("]", open + 1);
+    }
     let close = -1;
-    let depth = 0;
-    const scanLimit = Math.min(len, open + 1 + 999);
-    for (let i = open + 1; i < scanLimit; i++) {
-      const code = input.charCodeAt(i);
-      if (code === 92 && i + 1 < scanLimit) {
-        i++;
-        continue;
-      }
-      if (code === 91) {
-        depth++;
-        continue;
-      }
-      if (code === 93) {
-        if (depth === 0) {
-          close = i;
-          break;
+    // CommonMark 标签最长 999 字符，闭合 ']' 位于 open + 1 + 999 之内（scanLimit 含闭合位）
+    const scanLimit = Math.min(len, open + 2 + 999);
+    if (cachedCloseBracket !== -1 && cachedCloseBracket < scanLimit) {
+      let depth = 0;
+      for (let i = open + 1; i < scanLimit; i++) {
+        const code = input.charCodeAt(i);
+        if (code === 92 && i + 1 < scanLimit) {
+          i++;
+          continue;
         }
-        depth--;
+        if (code === 91) {
+          depth++;
+          continue;
+        }
+        if (code === 93) {
+          if (depth === 0) {
+            close = i;
+            break;
+          }
+          depth--;
+        }
       }
     }
     if (close === -1) {
-      parts.push(input.slice(pos));
-      break;
+      // 未闭合或超 999 标签上限：严禁 break 跳过后文！破坏当前 '[' 并继续扫描后续危险链接
+      if (open > pos) parts.push(input.slice(pos, open));
+      parts.push("&#91;");
+      pos = open + 1;
+      changed = true;
+      continue;
     }
 
     const nextCode = input.charCodeAt(close + 1);
@@ -509,7 +520,7 @@ function neutralizeMarkdownLinksLinear(input, opts = {}) {
     if (nextCode === 91) {
       // '[' : reference link [label][ref] / [label][]
       let closeRef = -1;
-      const refLimit = Math.min(len, close + 2 + 999);
+      const refLimit = Math.min(len, close + 3 + 999);
       for (let i = close + 2; i < refLimit; i++) {
         const code = input.charCodeAt(i);
         if (code === 10 || code === 13) break;
