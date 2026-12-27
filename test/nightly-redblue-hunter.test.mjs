@@ -103,6 +103,19 @@ test("回归：sanitizeUntrusted 白名单收口，非白名单标签与 javascr
   const longLink = `[x](javascript:alert(1)//${"a".repeat(2200)})`;
   assert.ok(!sanitizeUntrusted(longLink).text.includes("[x]("));
 
+  const bsEscapeInline = "[x](javascript\\:alert(1))";
+  assert.equal(sanitizeUntrusted(bsEscapeInline).text, "x");
+  const bsEscapeRef = "[r][r]\n\n[r]: javascript\\:alert(1)";
+  assert.ok(!sanitizeUntrusted(bsEscapeRef).text.includes("javascript"));
+
+  const ref129 = "a".repeat(129);
+  const longRefShortcut = `[${ref129}]\n\n[${ref129}]: javascript:alert(1)`;
+  assert.ok(!sanitizeUntrusted(longRefShortcut).text.includes("javascript:"));
+  assert.equal(sanitizeUntrusted(longRefShortcut).text.trim(), ref129);
+  const longRefFull = `[click][${ref129}]\n\n[${ref129}]: javascript:alert(1)`;
+  assert.ok(!sanitizeUntrusted(longRefFull).text.includes("javascript:"));
+  assert.equal(sanitizeUntrusted(longRefFull).text.trim(), "click");
+
   const longLeadSpaceLink = `[x](${" ".repeat(2100)}javascript:alert(1))`;
   assert.ok(!sanitizeUntrusted(longLeadSpaceLink).text.includes("[x]("));
 

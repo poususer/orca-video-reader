@@ -335,7 +335,10 @@ function isDangerousLinkTarget(rawTarget) {
   }
   let decoded = t;
   for (let pass = 0; pass < 2; pass++) {
-    const next = decodeEntityChars(decoded);
+    const next = decodeEntityChars(decoded).replace(
+      /\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g,
+      "$1"
+    );
     if (next === decoded) break;
     decoded = next;
   }
@@ -360,7 +363,7 @@ function neutralizeMarkdownLinksLinear(input, opts = {}) {
   const dangerousRefs = new Set();
   const defLineDrop = new Set();
   for (let idx = 0; idx < lines.length; idx++) {
-    const mSame = lines[idx].match(/^\s{0,3}\[([^\]\n]{1,128})\]:\s*(\S.*)?$/);
+    const mSame = lines[idx].match(/^\s{0,3}\[([^\]\n]{1,999})\]:\s*(\S.*)?$/);
     if (!mSame) continue;
     const refId = mSame[1].trim().toLowerCase();
     let targetToken = (mSame[2] || "").trim();
@@ -403,7 +406,7 @@ function neutralizeMarkdownLinksLinear(input, opts = {}) {
     }
     let close = -1;
     let depth = 0;
-    const scanLimit = Math.min(len, open + 1 + 512);
+    const scanLimit = Math.min(len, open + 1 + 999);
     for (let i = open + 1; i < scanLimit; i++) {
       const code = input.charCodeAt(i);
       if (code === 92 && i + 1 < scanLimit) {
@@ -506,7 +509,7 @@ function neutralizeMarkdownLinksLinear(input, opts = {}) {
     if (nextCode === 91) {
       // '[' : reference link [label][ref] / [label][]
       let closeRef = -1;
-      const refLimit = Math.min(len, close + 2 + 128);
+      const refLimit = Math.min(len, close + 2 + 999);
       for (let i = close + 2; i < refLimit; i++) {
         const code = input.charCodeAt(i);
         if (code === 10 || code === 13) break;
@@ -578,7 +581,7 @@ function neutralizeMarkdownLinksLinear(input, opts = {}) {
     const kept = [];
     for (let idx = 0; idx < outLines.length; idx++) {
       const line = outLines[idx];
-      const def = line.match(/^\s{0,3}\[([^\]\n]{1,128})\]:\s*(\S.*)?$/);
+      const def = line.match(/^\s{0,3}\[([^\]\n]{1,999})\]:\s*(\S.*)?$/);
       if (def) {
         const refId = def[1].trim().toLowerCase();
         const hasInlineTarget = Boolean((def[2] || "").trim());
