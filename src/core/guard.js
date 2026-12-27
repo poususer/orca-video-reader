@@ -388,6 +388,7 @@ function neutralizeMarkdownLinksLinear(input, opts = {}) {
   const len = input.length;
   let changed = defLineDrop.size > 0;
   let cachedCloseParen = -2;
+  let failedParenUntil = -1;
 
   while (pos < len) {
     const open = input.indexOf("[", pos);
@@ -430,68 +431,65 @@ function neutralizeMarkdownLinksLinear(input, opts = {}) {
 
     if (nextCode === 40) {
       // '(' : inline link [label](target)
-      // 1) 只需查看 '(' 后前 256 字符即可 O(1) 判定是否命中危险协议，不受目标总长度限制；
-      // 2) 用单调递增指针 cachedCloseParen 保证海量未闭合 `[a](` 对抗输入仍为严格 O(n) 线性时间。
-      const headSample = input.slice(close + 2, Math.min(len, close + 2 + 256));
+      // 1) 跳过 '(' 后任意长度前导空白再取 256 字符做危险协议判定，防超长空白绕过；
+      // 2) 用单调指针 cachedCloseParen 与 failedParenUntil 确保任意嵌套/未闭合对抗输入严格 O(n)；
+      // 3) 若未闭合或超 2048 字符，一律破坏起始 '[' 阻断链接语法，绝不原样放行超长危险链接。
+      let tStart = close + 2;
+      while (tStart < len) {
+        const ch = input.charCodeAt(tStart);
+        if (ch === 32 || ch === 9 || ch === 10 || ch === 13 || ch === 12) {
+          tStart++;
+        } else {
+          break;
+        }
+      }
+      const headSample = input.slice(tStart, Math.min(len, tStart + 256));
       const headDangerous = all || isDangerousLinkTarget(headSample);
-      if (cachedCloseParen !== -1 && cachedCloseParen < close + 2) {
-        cachedCloseParen = input.indexOf(")", close + 2);
-      }
-      if (cachedCloseParen === -1) {
-        if (headDangerous) {
-          // 危险目标但未闭合，破坏起始 '[' 避免后续折叠或局部渲染成链接
-          if (open > pos) parts.push(input.slice(pos, open));
-          parts.push(input.slice(open + 1, close));
-          pos = close + 1;
-          changed = true;
-          continue;
-        }
-        parts.push(input.slice(pos, close + 2));
-        pos = close + 2;
-        continue;
-      }
-      // 仅当目标危险、all 或闭合括号在 2048 内时才扫描完整平衡括号（命中时 pos 直接推进到 closeParen+1，总扫描 O(n)）
-      const parenLimit = headDangerous ? len : Math.min(len, close + 2 + 2048);
-      let closeParen = -1;
-      let i = close + 2;
-      let parenDepth = 0;
-      while (i < parenLimit) {
-        const code = input.charCodeAt(i);
-        if (code === 92 && i + 1 < parenLimit) {
-          i += 2;
-          continue;
-        }
-        if (code === 40) {
-          parenDepth++;
-        } else if (code === 41) {
-          if (parenDepth === 0) {
-            closeParen = i;
-            break;
-          }
-          parenDepth--;
-        }
-        i++;
-      }
       const rawLabel = input.slice(open + 1, close);
       const cleanLabel = rawLabel.includes("[")
         ? neutralizeMarkdownLinksLinear(rawLabel, { all, _depth: depthLevel + 1 })
         : rawLabel;
       if (cleanLabel !== rawLabel) changed = true;
 
-      if (closeParen === -1) {
-        if (headDangerous) {
-          if (open > pos) parts.push(input.slice(pos, open));
-          parts.push(cleanLabel);
-          pos = close + 1;
-          changed = true;
-          continue;
+      if (cachedCloseParen !== -1 && cachedCloseParen < tStart) {
+        cachedCloseParen = input.indexOf(")", tStart);
+      }
+      let closeParen = -1;
+      if (cachedCloseParen !== -1 && tStart >= failedParenUntil) {
+        const parenLimit = Math.min(len, tStart + 2048);
+        let i = tStart;
+        let parenDepth = 0;
+        while (i < parenLimit) {
+          const code = input.charCodeAt(i);
+          if (code === 92 && i + 1 < parenLimit) {
+            i += 2;
+            continue;
+          }
+          if (code === 40) {
+            parenDepth++;
+          } else if (code === 41) {
+            if (parenDepth === 0) {
+              closeParen = i;
+              break;
+            }
+            parenDepth--;
+          }
+          i++;
         }
+        if (closeParen === -1 && i > failedParenUntil) {
+          failedParenUntil = i;
+        }
+      }
+
+      if (closeParen === -1) {
+        // 未闭合或超 2048 上限：安全 fail-closed，移除起始 '[' 破坏 Markdown 链接语法
         if (open > pos) parts.push(input.slice(pos, open));
-        parts.push("[" + cleanLabel + "](");
-        pos = close + 2;
+        parts.push(cleanLabel);
+        pos = headDangerous ? tStart : close + 1;
+        changed = true;
         continue;
       }
-      const target = input.slice(close + 2, closeParen).trim();
+      const target = input.slice(tStart, closeParen).trim();
       if (headDangerous || isDangerousLinkTarget(target)) {
         if (open > pos) parts.push(input.slice(pos, open));
         parts.push(cleanLabel);
@@ -656,7 +654,11 @@ function escapeAngleOutsideCodeLinear(input) {
             closeIdx = line.indexOf(closeStr, closeIdx + 1);
           }
           if (closeIdx !== -1) {
-            out += line.slice(i, closeIdx + ticks);
+            // 保守防绕过：候选行内代码段若包含类似 HTML 标签起始形态（<[A-Za-z/!?]），
+            // 仍转义标签 `<`（防 `<a title="`"> <video onerror=1> \`` 属性内反引号逃逸），
+            // 同时完好保留普通代码中的比较运算符如 `a < b && c > d`。
+            const span = line.slice(i, closeIdx + ticks);
+            out += /<[A-Za-z/!?]/.test(span) ? span.replace(/<(?=[A-Za-z/!?])/g, "&lt;") : span;
             i = closeIdx + ticks;
             continue;
           }

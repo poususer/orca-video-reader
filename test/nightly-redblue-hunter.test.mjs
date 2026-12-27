@@ -101,7 +101,20 @@ test("回归：sanitizeUntrusted 白名单收口，非白名单标签与 javascr
   assert.ok(!neutralizeInline(nestedLink).includes("javascript:"));
 
   const longLink = `[x](javascript:alert(1)//${"a".repeat(2200)})`;
-  assert.equal(sanitizeUntrusted(longLink).text, "x");
+  assert.ok(!sanitizeUntrusted(longLink).text.includes("[x]("));
+
+  const longLeadSpaceLink = `[x](${" ".repeat(2100)}javascript:alert(1))`;
+  assert.ok(!sanitizeUntrusted(longLeadSpaceLink).text.includes("[x]("));
+
+  const attrTickBypass = '<a title="`"> <video onerror=alert(1)> `';
+  assert.ok(!/<video\b/i.test(sanitizeUntrusted(attrTickBypass).text));
+  assert.ok(sanitizeUntrusted(attrTickBypass).text.includes("&lt;video"));
+
+  const tDos0 = Date.now();
+  const dosPayload = "[a](javascript:(".repeat(15_600) + ")";
+  const dosRes = sanitizeUntrusted(dosPayload);
+  assert.ok(Date.now() - tDos0 < 200, `Expected <200ms on 250KB nested javascript payload, got ${Date.now() - tDos0}ms`);
+  assert.ok(!dosRes.text.includes("[a](javascript:"));
 
   const escapedTick = "\\`<video onerror=alert(1)>\\`";
   assert.ok(sanitizeUntrusted(escapedTick).text.includes("&lt;video"));
