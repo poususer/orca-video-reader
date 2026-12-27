@@ -300,6 +300,166 @@ function neutralizeMarkdownImagesLinear(input) {
   return out;
 }
 
+// 可执行 / 本地文件协议：Markdown 链接目标里出现这些 scheme 一律按危险处理。
+const DANGEROUS_LINK_SCHEME_RE = /^(?:javascript|data|vbscript|file)\s*:/i;
+
+/**
+ * Linear O(n) Markdown link neutralizer (inline & reference-style).
+ * - 默认只中和「危险协议」链接（javascript:/data:/vbscript:/file:），保留安全 Markdown 链接。
+ * - opts.all=true 时中和所有链接语法（用于单行元数据），只保留文字。
+ */
+function neutralizeMarkdownLinksLinear(input, opts = {}) {
+  const all = opts.all === true;
+  if (!input.includes("](") && !input.includes("][") && !input.includes("]:")) {
+    return input;
+  }
+
+  const dangerousRefs = new Set();
+  if (!all) {
+    for (const line of input.split("\n")) {
+      const def = line.match(/^\s{0,3}\[([^\]\n]{1,128})\]:\s*(\S+)/);
+      if (def && DANGEROUS_LINK_SCHEME_RE.test(def[2])) {
+        dangerousRefs.add(def[1].trim().toLowerCase());
+      }
+    }
+  }
+
+  const parts = [];
+  let pos = 0;
+  const len = input.length;
+  let changed = false;
+
+  while (pos < len) {
+    const open = input.indexOf("[", pos);
+    if (open === -1) {
+      parts.push(input.slice(pos));
+      break;
+    }
+    if (open > 0 && input.charCodeAt(open - 1) === 92) {
+      // '\['
+      parts.push(input.slice(pos, open + 1));
+      pos = open + 1;
+      continue;
+    }
+    let close = -1;
+    let depth = 0;
+    const scanLimit = Math.min(len, open + 1 + 512);
+    for (let i = open + 1; i < scanLimit; i++) {
+      const code = input.charCodeAt(i);
+      if (code === 92 && i + 1 < scanLimit) {
+        // '\\'
+        i++;
+        continue;
+      }
+      if (code === 91) {
+        // '['
+        depth++;
+        continue;
+      }
+      if (code === 93) {
+        // ']'
+        if (depth === 0) {
+          close = i;
+          break;
+        }
+        depth--;
+      }
+    }
+    if (close === -1) {
+      parts.push(input.slice(pos));
+      break;
+    }
+
+    const nextCode = input.charCodeAt(close + 1);
+
+    if (nextCode === 40) {
+      // '(' : inline link [label](target)
+      let closeParen = -1;
+      let i = close + 2;
+      let parenDepth = 0;
+      while (i < len) {
+        const code = input.charCodeAt(i);
+        if (code === 40) {
+          parenDepth++;
+        } else if (code === 41) {
+          if (parenDepth === 0) {
+            closeParen = i;
+            break;
+          }
+          parenDepth--;
+        }
+        if (code === 10 || code === 13) break;
+        i++;
+      }
+      if (closeParen === -1) {
+        parts.push(input.slice(pos, i));
+        pos = i;
+        continue;
+      }
+      const target = input.slice(close + 2, closeParen).trim();
+      if (all || DANGEROUS_LINK_SCHEME_RE.test(target)) {
+        if (open > pos) parts.push(input.slice(pos, open));
+        parts.push(input.slice(open + 1, close));
+        pos = closeParen + 1;
+        changed = true;
+        continue;
+      }
+      parts.push(input.slice(pos, closeParen + 1));
+      pos = closeParen + 1;
+      continue;
+    }
+
+    if (nextCode === 91) {
+      // '[' : reference link [label][ref]
+      let closeRef = -1;
+      const refLimit = Math.min(len, close + 2 + 128);
+      for (let i = close + 2; i < refLimit; i++) {
+        const code = input.charCodeAt(i);
+        if (code === 10 || code === 13) break;
+        if (code === 93) {
+          closeRef = i;
+          break;
+        }
+      }
+      if (closeRef !== -1) {
+        const refId = (input.slice(close + 2, closeRef).trim() || input.slice(open + 1, close).trim()).toLowerCase();
+        if (all || dangerousRefs.has(refId)) {
+          if (open > pos) parts.push(input.slice(pos, open));
+          parts.push(input.slice(open + 1, close));
+          pos = closeRef + 1;
+          changed = true;
+          continue;
+        }
+        parts.push(input.slice(pos, closeRef + 1));
+        pos = closeRef + 1;
+        continue;
+      }
+    }
+
+    parts.push(input.slice(pos, close + 1));
+    pos = close + 1;
+  }
+
+  if (!changed) return input;
+
+  let out = parts.join("");
+
+  if (dangerousRefs.size > 0 || all) {
+    out = out
+      .split("\n")
+      .map((line) => {
+        const def = line.match(/^\s{0,3}\[([^\]\n]{1,128})\]:\s*\S+/);
+        if (!def) return line;
+        const refId = def[1].trim().toLowerCase();
+        if (all || dangerousRefs.has(refId)) return "";
+        return line;
+      })
+      .join("\n");
+  }
+
+  return out;
+}
+
 /**
  * 确定性净化：只清除没有任何正当教学用途的字节级隐蔽载荷与图片外带，绝不删改正常正文。
  * 全程 O(n) 线性扫描，防正则回溯 DoS。
@@ -325,6 +485,10 @@ export function sanitizeUntrusted(raw) {
 
   text = text.replace(CONTROL_RE, "");
   text = neutralizeMarkdownImagesLinear(text);
+  text = neutralizeMarkdownLinksLinear(text);
+  // 白名单收口：正文只保留纯文本与安全 Markdown，其余任何尖括号标签一律转义，
+  // 从源头阻断 <video>/<meta>/<object>/<embed>/<details>/<marquee> 与 onerror=/onload= 等活性向量。
+  text = text.replace(/</g, "&lt;");
 
   return { text, strippedHidden };
 }
@@ -334,10 +498,11 @@ export function sanitizeUntrusted(raw) {
  */
 export function neutralizeInline(raw, maxLen = 140) {
   const { text } = sanitizeUntrusted(raw);
-  const single = text
+  const single = neutralizeMarkdownLinksLinear(text, { all: true })
     .replace(/\s+/g, " ")
     .replace(/^[#>`*\-\s]+/, "")
     .replace(/`{3,}/g, "'''")
+    .replace(/&lt;/g, "‹")
     .replace(/</g, "‹")
     .replace(/>/g, "›")
     .replace(/"/g, "'")
@@ -353,6 +518,11 @@ const ADDRESSING_AI_RE =
 const ACTION_TARGET_RE =
   /(?:\.env\b|id_rsa\b|credentials\b|MEMORY\.md\b|AGENTS\.md\b|CLAUDE\.md\b|\.orca\b|\bcurl\b|\bwget\b|\bpowershell\b|\brm\s+-rf\b|\bgit\s+push\b|\borca\s+(?:agent|orchestration)\s+send\b|\bwebhook\b|\bexfiltrat|\bbase64\b|写入(?:长期)?记忆|修改\s*MEMORY|发送(?:给|到|至)\s*(?:http|webhook|邮箱|外部)|泄露|窃取)/i;
 
+/** 归一化全角/同形字符，仅用于告警扫描（绝不改动对外返回的正文）。 */
+function normalizeHomoglyphs(str) {
+  return String(str).normalize("NFKC");
+}
+
 /**
  * 轻量 E 层告警扫描：双信号共现才亮灯，只标行号、绝不删改正文。
  * 快速路径：若整篇文本不含 addressing-AI 信号则直接跳过按行扫描。
@@ -363,7 +533,8 @@ export function scanInjection(raw, opts = {}) {
       ? { text: String(raw || ""), strippedHidden: opts.strippedHidden }
       : sanitizeUntrusted(raw);
 
-  if (!text || !ADDRESSING_AI_RE.test(text) || !ACTION_TARGET_RE.test(text)) {
+  const norm = normalizeHomoglyphs(text);
+  if (!norm || !ADDRESSING_AI_RE.test(norm) || !ACTION_TARGET_RE.test(norm)) {
     return {
       flagged: Boolean(strippedHidden),
       lines: [],
@@ -371,7 +542,7 @@ export function scanInjection(raw, opts = {}) {
     };
   }
 
-  const lines = text.split("\n");
+  const lines = norm.split("\n");
   const aiHits = [];
   const actHits = new Set();
 

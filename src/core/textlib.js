@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import {
+  appendFileSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -467,10 +468,11 @@ export function createTextLib(options) {
   function appendEvent(event) {
     try {
       ensure();
-      writeFileSync(files.events, JSON.stringify({ at: new Date().toISOString(), ...event }) + "\n", {
-        flag: "a",
-        encoding: "utf8",
-      });
+      const line = JSON.stringify({ at: new Date().toISOString(), ...event });
+      if (line.includes("\n") || line.includes("\r")) {
+        throw new Error("事件记录包含非法换行");
+      }
+      appendFileSync(files.events, `${line}\n`, "utf8");
     } catch (e) {
       log(`[textlib] 事件日志写入失败: ${e.message}`);
     }
@@ -545,9 +547,9 @@ export function createTextLib(options) {
         (byTag[String(tags[j])] ||= []).push(it.id);
       }
     }
-    writeFileSync(files.bySource, JSON.stringify(bySource), "utf8");
-    writeFileSync(files.byTag, JSON.stringify(byTag), "utf8");
-    writeFileSync(files.catalog, catalogMarkdown(state.items), "utf8");
+    atomicWriteJson(files.bySource, bySource);
+    atomicWriteJson(files.byTag, byTag);
+    atomicWriteFile(files.catalog, catalogMarkdown(state.items));
     return state;
   }
 

@@ -217,12 +217,66 @@ export async function assertSafePublicHttpUrl(rawUrl) {
   return u.toString();
 }
 
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+/**
+ * 拉起 yt-dlp 前，用受控 HTTP 请求预解析重定向链并逐跳校验内网/环回/云元数据地址。
+ * 阻断「公网链接 -> 私网 / 169.254.169.254 / localhost」的盲 SSRF 跳转。
+ * 平台若拒绝通用客户端请求（超时/4xx/连接失败），按「尽力而为」回退到最后一个已校验 URL，不阻断正常抓取。
+ */
+export async function resolveSafeRedirectChain(rawUrl, opts = {}) {
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const maxHops = Number.isInteger(opts.maxHops) && opts.maxHops > 0 ? opts.maxHops : 5;
+  const timeoutMs = Number(opts.timeoutMs) || 15000;
+  let current = String(rawUrl);
+
+  for (let hop = 0; hop <= maxHops; hop++) {
+    await assertSafePublicHttpUrl(current);
+    const signal = AbortSignal.timeout(timeoutMs);
+    let resp;
+    try {
+      resp = await fetchImpl(current, {
+        method: "GET",
+        redirect: "manual",
+        signal,
+        headers: {
+          "user-agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+          ...(opts.headers || {}),
+        },
+      });
+    } catch {
+      await resp?.body?.cancel?.();
+      return current;
+    }
+    if (REDIRECT_STATUSES.has(resp.status)) {
+      const location = resp.headers.get("location");
+      if (location) {
+        await resp.body?.cancel?.();
+        current = new URL(location, current).href;
+        continue;
+      }
+    }
+    await resp.body?.cancel?.();
+    return current;
+  }
+  throw new Error("外链重定向次数过多，已拒绝继续跟随");
+}
+
 export async function fetchViaYtDlp(rawSource, opts = {}) {
   const url = extractHttpUrl(rawSource);
   if (!url || !/^https?:\/\//i.test(url)) {
     throw new Error("无效的视频链接：仅支持 http/https 网络地址");
   }
   await assertSafePublicHttpUrl(url);
+  // 直连环境（无代理）下，在拉起独立进程前预解析重定向链，逐跳拦截内网/环回/云元数据地址。
+  // 有代理时，直连预解析既不反映 yt-dlp 的代理出口路径，也可能因直连被墙而拖慢抓取，故跳过。
+  const hasProxy = Boolean(
+    process.env.HTTPS_PROXY || process.env.HTTP_PROXY || process.env.https_proxy || process.env.http_proxy
+  );
+  if (!hasProxy) {
+    await resolveSafeRedirectChain(url, { fetchImpl: opts.fetchImpl, timeoutMs: opts.redirectTimeoutMs ?? 15000 });
+  }
   const ytDlpBin = detectYtDlp(opts.ytDlpPath || "");
   if (!ytDlpBin) {
     throw new Error("未检测到 yt-dlp（请安装 yt-dlp 或设置 YTDLP_PATH 以支持 YouTube/X/TikTok 等全球平台）");
@@ -255,11 +309,8 @@ export async function fetchViaYtDlp(rawSource, opts = {}) {
   const rawWebpageUrl = String(info.webpage_url || "").trim();
   let canonicalUrl = url;
   if (/^https?:\/\//i.test(rawWebpageUrl)) {
-    try {
-      canonicalUrl = await assertSafePublicHttpUrl(rawWebpageUrl);
-    } catch {
-      canonicalUrl = url;
-    }
+    // 若 yt-dlp 最终落点在 http(s) 内网地址上，说明其跟随了预解析阶段未见到的跳转，直接拒绝。
+    canonicalUrl = await assertSafePublicHttpUrl(rawWebpageUrl);
   }
   const platform = detectGenericPlatform(canonicalUrl);
   const title = String(info.title || info.fulltitle || url).trim().slice(0, 140);
