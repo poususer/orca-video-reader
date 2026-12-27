@@ -127,6 +127,14 @@ test("回归：sanitizeUntrusted 白名单收口，非白名单标签与 javascr
   const nestedUnclosed = "[note [x](javascript:alert(1))";
   assert.ok(!sanitizeUntrusted(nestedUnclosed).text.includes("javascript:"));
 
+  // 含反斜杠转义 `\]` 的引用定义与全引用/shortcut 引用均被中和并删除定义行
+  const escBracketShortcut = "[a\\]b]\n\n[a\\]b]: javascript:alert(1)";
+  assert.ok(!sanitizeUntrusted(escBracketShortcut).text.includes("javascript:"));
+  assert.equal(sanitizeUntrusted(escBracketShortcut).text.trim(), "a\\]b");
+  const escBracketFull = "[click][a\\]b]\n\n[a\\]b]: javascript:alert(1)";
+  assert.ok(!sanitizeUntrusted(escBracketFull).text.includes("javascript:"));
+  assert.equal(sanitizeUntrusted(escBracketFull).text.trim(), "click");
+
   const longLeadSpaceLink = `[x](${" ".repeat(2100)}javascript:alert(1))`;
   assert.ok(!sanitizeUntrusted(longLeadSpaceLink).text.includes("[x]("));
 

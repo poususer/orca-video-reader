@@ -359,11 +359,12 @@ function neutralizeMarkdownLinksLinear(input, opts = {}) {
     return input.replace(/\[/g, "&#91;");
   }
 
+  const REF_DEF_LINE_RE = /^\s{0,3}\[((?:\\.|[^\]\\\n]){1,999})\]:\s*(\S.*)?$/;
   const lines = input.split("\n");
   const dangerousRefs = new Set();
   const defLineDrop = new Set();
   for (let idx = 0; idx < lines.length; idx++) {
-    const mSame = lines[idx].match(/^\s{0,3}\[([^\]\n]{1,999})\]:\s*(\S.*)?$/);
+    const mSame = lines[idx].match(REF_DEF_LINE_RE);
     if (!mSame) continue;
     const refId = mSame[1].trim().toLowerCase();
     let targetToken = (mSame[2] || "").trim();
@@ -524,6 +525,10 @@ function neutralizeMarkdownLinksLinear(input, opts = {}) {
       for (let i = close + 2; i < refLimit; i++) {
         const code = input.charCodeAt(i);
         if (code === 10 || code === 13) break;
+        if (code === 92 && i + 1 < refLimit) {
+          i++;
+          continue;
+        }
         if (code === 93) {
           closeRef = i;
           break;
@@ -592,7 +597,7 @@ function neutralizeMarkdownLinksLinear(input, opts = {}) {
     const kept = [];
     for (let idx = 0; idx < outLines.length; idx++) {
       const line = outLines[idx];
-      const def = line.match(/^\s{0,3}\[([^\]\n]{1,999})\]:\s*(\S.*)?$/);
+      const def = line.match(REF_DEF_LINE_RE);
       if (def) {
         const refId = def[1].trim().toLowerCase();
         const hasInlineTarget = Boolean((def[2] || "").trim());
