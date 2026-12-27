@@ -328,6 +328,7 @@ function decodeEntityChars(raw) {
 
 function isDangerousLinkTarget(rawTarget) {
   let t = String(rawTarget || "").trim();
+  if (!t || (!t.includes(":") && !t.includes("&"))) return false;
   if (t.startsWith("<")) {
     const gt = t.indexOf(">");
     t = gt !== -1 ? t.slice(1, gt) : t.slice(1);
@@ -344,8 +345,15 @@ function isDangerousLinkTarget(rawTarget) {
 
 function neutralizeMarkdownLinksLinear(input, opts = {}) {
   const all = opts.all === true;
+  const depthLevel = opts._depth || 0;
   if (!input.includes("](") && !input.includes("][") && !input.includes("]:")) {
     return input;
+  }
+  if (!all && !input.includes(":") && !input.includes("&")) {
+    return input;
+  }
+  if (depthLevel > 6) {
+    return input.replace(/\[/g, "&#91;");
   }
 
   const lines = input.split("\n");
@@ -421,20 +429,32 @@ function neutralizeMarkdownLinksLinear(input, opts = {}) {
     const nextCode = input.charCodeAt(close + 1);
 
     if (nextCode === 40) {
-      // '(' : inline link [label](target)，允许目标含换行（限 2048 字符）防 \njavascript: 绕过；
-      // 用单调递增缓存 cachedCloseParen 避免对海量未闭合 `[a](` 对抗输入重复扫到文件尾。
+      // '(' : inline link [label](target)
+      // 1) 只需查看 '(' 后前 256 字符即可 O(1) 判定是否命中危险协议，不受目标总长度限制；
+      // 2) 用单调递增指针 cachedCloseParen 保证海量未闭合 `[a](` 对抗输入仍为严格 O(n) 线性时间。
+      const headSample = input.slice(close + 2, Math.min(len, close + 2 + 256));
+      const headDangerous = all || isDangerousLinkTarget(headSample);
       if (cachedCloseParen !== -1 && cachedCloseParen < close + 2) {
         cachedCloseParen = input.indexOf(")", close + 2);
       }
-      if (cachedCloseParen === -1 || cachedCloseParen - (close + 2) > 2048) {
+      if (cachedCloseParen === -1) {
+        if (headDangerous) {
+          // 危险目标但未闭合，破坏起始 '[' 避免后续折叠或局部渲染成链接
+          if (open > pos) parts.push(input.slice(pos, open));
+          parts.push(input.slice(open + 1, close));
+          pos = close + 1;
+          changed = true;
+          continue;
+        }
         parts.push(input.slice(pos, close + 2));
         pos = close + 2;
         continue;
       }
+      // 仅当目标危险、all 或闭合括号在 2048 内时才扫描完整平衡括号（命中时 pos 直接推进到 closeParen+1，总扫描 O(n)）
+      const parenLimit = headDangerous ? len : Math.min(len, close + 2 + 2048);
       let closeParen = -1;
       let i = close + 2;
       let parenDepth = 0;
-      const parenLimit = Math.min(len, close + 2 + 2048);
       while (i < parenLimit) {
         const code = input.charCodeAt(i);
         if (code === 92 && i + 1 < parenLimit) {
@@ -452,20 +472,35 @@ function neutralizeMarkdownLinksLinear(input, opts = {}) {
         }
         i++;
       }
+      const rawLabel = input.slice(open + 1, close);
+      const cleanLabel = rawLabel.includes("[")
+        ? neutralizeMarkdownLinksLinear(rawLabel, { all, _depth: depthLevel + 1 })
+        : rawLabel;
+      if (cleanLabel !== rawLabel) changed = true;
+
       if (closeParen === -1) {
-        parts.push(input.slice(pos, close + 2));
+        if (headDangerous) {
+          if (open > pos) parts.push(input.slice(pos, open));
+          parts.push(cleanLabel);
+          pos = close + 1;
+          changed = true;
+          continue;
+        }
+        if (open > pos) parts.push(input.slice(pos, open));
+        parts.push("[" + cleanLabel + "](");
         pos = close + 2;
         continue;
       }
       const target = input.slice(close + 2, closeParen).trim();
-      if (all || isDangerousLinkTarget(target)) {
+      if (headDangerous || isDangerousLinkTarget(target)) {
         if (open > pos) parts.push(input.slice(pos, open));
-        parts.push(input.slice(open + 1, close));
+        parts.push(cleanLabel);
         pos = closeParen + 1;
         changed = true;
         continue;
       }
-      parts.push(input.slice(pos, closeParen + 1));
+      if (open > pos) parts.push(input.slice(pos, open));
+      parts.push("[" + cleanLabel + "]" + input.slice(close + 1, closeParen + 1));
       pos = closeParen + 1;
       continue;
     }
@@ -483,15 +518,21 @@ function neutralizeMarkdownLinksLinear(input, opts = {}) {
         }
       }
       if (closeRef !== -1) {
-        const refId = (input.slice(close + 2, closeRef).trim() || input.slice(open + 1, close).trim()).toLowerCase();
+        const rawLabel = input.slice(open + 1, close);
+        const cleanLabel = rawLabel.includes("[")
+          ? neutralizeMarkdownLinksLinear(rawLabel, { all, _depth: depthLevel + 1 })
+          : rawLabel;
+        if (cleanLabel !== rawLabel) changed = true;
+        const refId = (input.slice(close + 2, closeRef).trim() || rawLabel.trim()).toLowerCase();
         if (all || dangerousRefs.has(refId)) {
           if (open > pos) parts.push(input.slice(pos, open));
-          parts.push(input.slice(open + 1, close));
+          parts.push(cleanLabel);
           pos = closeRef + 1;
           changed = true;
           continue;
         }
-        parts.push(input.slice(pos, closeRef + 1));
+        if (open > pos) parts.push(input.slice(pos, open));
+        parts.push("[" + cleanLabel + "]" + input.slice(close + 1, closeRef + 1));
         pos = closeRef + 1;
         continue;
       }
@@ -499,10 +540,27 @@ function neutralizeMarkdownLinksLinear(input, opts = {}) {
 
     // Shortcut reference link [click] (排除定义行 [click]:)
     if (nextCode !== 58 && dangerousRefs.size > 0) {
-      const refId = input.slice(open + 1, close).trim().toLowerCase();
+      const rawLabel = input.slice(open + 1, close);
+      const refId = rawLabel.trim().toLowerCase();
       if (dangerousRefs.has(refId)) {
+        const cleanLabel = rawLabel.includes("[")
+          ? neutralizeMarkdownLinksLinear(rawLabel, { all, _depth: depthLevel + 1 })
+          : rawLabel;
         if (open > pos) parts.push(input.slice(pos, open));
-        parts.push(input.slice(open + 1, close));
+        parts.push(cleanLabel);
+        pos = close + 1;
+        changed = true;
+        continue;
+      }
+    }
+
+    // 即使外层 `[...]` 不是链接，内部若嵌套了 `[b](javascript:...)` 也必须检查
+    const rawInside = input.slice(open + 1, close);
+    if (rawInside.includes("](") || rawInside.includes("][")) {
+      const cleanInside = neutralizeMarkdownLinksLinear(rawInside, { all, _depth: depthLevel + 1 });
+      if (cleanInside !== rawInside) {
+        if (open > pos) parts.push(input.slice(pos, open));
+        parts.push("[" + cleanInside + "]");
         pos = close + 1;
         changed = true;
         continue;
@@ -555,9 +613,10 @@ function escapeAngleOutsideCodeLinear(input) {
   let fenceLen = 0;
 
   for (const line of lines) {
-    const fenceMatch = line.match(/^\s{0,3}(`{3,}|~{3,})/);
+    // 严格按 CommonMark 围栏规则：仅 0–3 个普通空格缩进（禁 Tab/4 空格），且反引号围栏 info 串不得含反引号
+    const fenceMatch = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
     if (!inFence) {
-      if (fenceMatch) {
+      if (fenceMatch && !(fenceMatch[1][0] === "`" && fenceMatch[2].includes("`"))) {
         inFence = true;
         fenceChar = fenceMatch[1][0];
         fenceLen = fenceMatch[1].length;
@@ -577,6 +636,14 @@ function escapeAngleOutsideCodeLinear(input) {
       const n = line.length;
       while (i < n) {
         if (line[i] === "`") {
+          // 紧邻前导奇数个反斜杠代表该反引号被转义，不是合法 code span 起点
+          let backslashes = 0;
+          for (let b = i - 1; b >= 0 && line[b] === "\\"; b--) backslashes++;
+          if (backslashes % 2 === 1) {
+            out += "`";
+            i++;
+            continue;
+          }
           let ticks = 0;
           while (i + ticks < n && line[i + ticks] === "`") ticks++;
           const closeStr = "`".repeat(ticks);
@@ -603,7 +670,7 @@ function escapeAngleOutsideCodeLinear(input) {
       outLines.push(out);
     } else {
       outLines.push(line);
-      const closeRe = new RegExp(`^\\s{0,3}${fenceChar}{${fenceLen},}\\s*$`);
+      const closeRe = new RegExp(`^ {0,3}${fenceChar}{${fenceLen},}[ \\t]*$`);
       if (closeRe.test(line)) {
         inFence = false;
         fenceChar = "";

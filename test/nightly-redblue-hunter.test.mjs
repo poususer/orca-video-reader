@@ -94,6 +94,23 @@ test("回归：sanitizeUntrusted 白名单收口，非白名单标签与 javascr
   assert.ok(cleanedCode.includes("`a < b && c > d`"));
   assert.ok(cleanedCode.includes("if (a < b && c > d) return 1;"));
   assert.ok(cleanedCode.includes("&lt;video onerror=1>"));
+
+  // 复审回归：嵌套链接、超长 2100+ 危险目标、转义反引号与非法围栏均无法绕过
+  const nestedLink = "[a[b](javascript:alert(1))](https://ok.example)";
+  assert.ok(!sanitizeUntrusted(nestedLink).text.includes("javascript:"));
+  assert.ok(!neutralizeInline(nestedLink).includes("javascript:"));
+
+  const longLink = `[x](javascript:alert(1)//${"a".repeat(2200)})`;
+  assert.equal(sanitizeUntrusted(longLink).text, "x");
+
+  const escapedTick = "\\`<video onerror=alert(1)>\\`";
+  assert.ok(sanitizeUntrusted(escapedTick).text.includes("&lt;video"));
+
+  const badInfoFence = "```js`x\n<a href=\"javascript:alert(1)\">x</a>\n```";
+  assert.ok(sanitizeUntrusted(badInfoFence).text.includes("&lt;a "));
+
+  const tabFence = "\t```\n<a href=\"javascript:alert(1)\">x</a>\n\t```";
+  assert.ok(sanitizeUntrusted(tabFence).text.includes("&lt;a "));
 });
 
 test("回归：scanInjection 先归一化全角/同形字符，告警层不再被 ＩＧＮＯＲＥ 绕过", () => {
