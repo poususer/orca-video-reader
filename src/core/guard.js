@@ -346,6 +346,133 @@ function isDangerousLinkTarget(rawTarget) {
   return DANGEROUS_LINK_SCHEME_RE.test(compact);
 }
 
+function normalizeRefId(raw) {
+  return String(raw || "").trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+/**
+ * Pass 1：按 CommonMark 字符流规则扫描所有引用定义（支持跨行标签 ≤999、反斜杠转义、跨行目标、无空行），
+ * 收集危险/全量引用 ID，并直接移除对应的定义区间，返回 { stripped, dangerousRefs, dropped }。
+ */
+function stripDangerousRefDefsLinear(input, all) {
+  const len = input.length;
+  const dangerousRefs = new Set();
+  const dropRanges = [];
+
+  let lineStart = 0;
+  while (lineStart < len) {
+    let i = lineStart;
+    // CommonMark 定义行前导最多 3 个空格
+    let spaces = 0;
+    while (i < len && input.charCodeAt(i) === 32 && spaces < 3) {
+      i++;
+      spaces++;
+    }
+    if (i < len && input.charCodeAt(i) === 91) {
+      // '[' 开头，扫描最多 999 字符的标签（允许换行与转义，禁止空行与未转义 '['）
+      const labelStart = i + 1;
+      const labelLimit = Math.min(len, labelStart + 999);
+      let j = labelStart;
+      let closeBracket = -1;
+      let invalid = false;
+      while (j < labelLimit) {
+        const ch = input.charCodeAt(j);
+        if (ch === 92 && j + 1 < labelLimit) {
+          j += 2;
+          continue;
+        }
+        if (ch === 91) {
+          invalid = true;
+          break;
+        }
+        if (ch === 10) {
+          // 遇到空行则终止
+          let k = j + 1;
+          while (k < len && (input.charCodeAt(k) === 32 || input.charCodeAt(k) === 9)) k++;
+          if (k >= len || input.charCodeAt(k) === 10) {
+            invalid = true;
+            break;
+          }
+        }
+        if (ch === 93) {
+          closeBracket = j;
+          break;
+        }
+        j++;
+      }
+      if (!invalid && closeBracket !== -1 && closeBracket + 1 < len && input.charCodeAt(closeBracket + 1) === 58) {
+        // 找到 `[label]:`，解析目标（允许至多一次换行）
+        let t = closeBracket + 2;
+        let newlines = 0;
+        while (t < len) {
+          const ch = input.charCodeAt(t);
+          if (ch === 32 || ch === 9) {
+            t++;
+          } else if (ch === 10 && newlines === 0) {
+            newlines++;
+            t++;
+          } else {
+            break;
+          }
+        }
+        if (t < len && input.charCodeAt(t) !== 10) {
+          let destEnd = t;
+          if (input.charCodeAt(t) === 60) {
+            // '<...>'
+            destEnd = t + 1;
+            while (destEnd < len) {
+              const ch = input.charCodeAt(destEnd);
+              if (ch === 10) break;
+              if (ch === 92 && destEnd + 1 < len) {
+                destEnd += 2;
+                continue;
+              }
+              if (ch === 62) {
+                destEnd++;
+                break;
+              }
+              destEnd++;
+            }
+          } else {
+            while (destEnd < len) {
+              const ch = input.charCodeAt(destEnd);
+              if (ch === 32 || ch === 9 || ch === 10) break;
+              destEnd++;
+            }
+          }
+          const dest = input.slice(t, destEnd);
+          if (dest && (all || isDangerousLinkTarget(dest))) {
+            const refId = normalizeRefId(input.slice(labelStart, closeBracket));
+            if (refId) dangerousRefs.add(refId);
+            // 删除整段定义直到 dest 所在行末
+            let endOfDef = input.indexOf("\n", destEnd);
+            if (endOfDef === -1) endOfDef = len;
+            else endOfDef += 1;
+            dropRanges.push([lineStart, endOfDef]);
+            lineStart = endOfDef;
+            continue;
+          }
+        }
+      }
+    }
+    const nextNl = input.indexOf("\n", lineStart);
+    if (nextNl === -1) break;
+    lineStart = nextNl + 1;
+  }
+
+  if (dropRanges.length === 0) {
+    return { stripped: input, dangerousRefs, dropped: false };
+  }
+  const out = [];
+  let cur = 0;
+  for (const [s, e] of dropRanges) {
+    if (s > cur) out.push(input.slice(cur, s));
+    cur = e;
+  }
+  if (cur < len) out.push(input.slice(cur));
+  return { stripped: out.join(""), dangerousRefs, dropped: true };
+}
+
 function neutralizeMarkdownLinksLinear(input, opts = {}) {
   const all = opts.all === true;
   const depthLevel = opts._depth || 0;
@@ -359,55 +486,28 @@ function neutralizeMarkdownLinksLinear(input, opts = {}) {
     return input.replace(/\[/g, "&#91;");
   }
 
-  const REF_DEF_LINE_RE = /^\s{0,3}\[((?:\\.|[^\]\\\n]){1,999})\]:\s*(\S.*)?$/;
-  const lines = input.split("\n");
-  const dangerousRefs = new Set();
-  const defLineDrop = new Set();
-  for (let idx = 0; idx < lines.length; idx++) {
-    const mSame = lines[idx].match(REF_DEF_LINE_RE);
-    if (!mSame) continue;
-    const refId = mSame[1].trim().toLowerCase();
-    let targetToken = (mSame[2] || "").trim();
-    let targetLineIdx = idx;
-    if (!targetToken && idx + 1 < lines.length) {
-      const nextTrim = lines[idx + 1].trim();
-      if (nextTrim && !/^\s{0,3}\[[^\]\n]+\]:/.test(lines[idx + 1])) {
-        targetToken = nextTrim;
-        targetLineIdx = idx + 1;
-      }
-    }
-    if (!targetToken) continue;
-    const dest = targetToken.startsWith("<")
-      ? targetToken.slice(0, targetToken.indexOf(">") === -1 ? targetToken.length : targetToken.indexOf(">") + 1)
-      : targetToken.split(/\s+/)[0];
-    if (all || isDangerousLinkTarget(dest)) {
-      dangerousRefs.add(refId);
-      defLineDrop.add(idx);
-      defLineDrop.add(targetLineIdx);
-    }
-  }
-
+  const { stripped: work, dangerousRefs, dropped } = stripDangerousRefDefsLinear(input, all);
   const parts = [];
   let pos = 0;
-  const len = input.length;
-  let changed = defLineDrop.size > 0;
+  const len = work.length;
+  let changed = dropped;
   let cachedCloseBracket = -2;
   let cachedCloseParen = -2;
   let failedParenUntil = -1;
 
   while (pos < len) {
-    const open = input.indexOf("[", pos);
+    const open = work.indexOf("[", pos);
     if (open === -1) {
-      parts.push(input.slice(pos));
+      parts.push(work.slice(pos));
       break;
     }
-    if (open > 0 && input.charCodeAt(open - 1) === 92) {
-      parts.push(input.slice(pos, open + 1));
+    if (open > 0 && work.charCodeAt(open - 1) === 92) {
+      parts.push(work.slice(pos, open + 1));
       pos = open + 1;
       continue;
     }
     if (cachedCloseBracket !== -1 && cachedCloseBracket < open + 1) {
-      cachedCloseBracket = input.indexOf("]", open + 1);
+      cachedCloseBracket = work.indexOf("]", open + 1);
     }
     let close = -1;
     // CommonMark 标签最长 999 字符，闭合 ']' 位于 open + 1 + 999 之内（scanLimit 含闭合位）
@@ -415,7 +515,7 @@ function neutralizeMarkdownLinksLinear(input, opts = {}) {
     if (cachedCloseBracket !== -1 && cachedCloseBracket < scanLimit) {
       let depth = 0;
       for (let i = open + 1; i < scanLimit; i++) {
-        const code = input.charCodeAt(i);
+        const code = work.charCodeAt(i);
         if (code === 92 && i + 1 < scanLimit) {
           i++;
           continue;
@@ -435,39 +535,36 @@ function neutralizeMarkdownLinksLinear(input, opts = {}) {
     }
     if (close === -1) {
       // 未闭合或超 999 标签上限：严禁 break 跳过后文！破坏当前 '[' 并继续扫描后续危险链接
-      if (open > pos) parts.push(input.slice(pos, open));
+      if (open > pos) parts.push(work.slice(pos, open));
       parts.push("&#91;");
       pos = open + 1;
       changed = true;
       continue;
     }
 
-    const nextCode = input.charCodeAt(close + 1);
+    const nextCode = work.charCodeAt(close + 1);
 
     if (nextCode === 40) {
       // '(' : inline link [label](target)
-      // 1) 跳过 '(' 后任意长度前导空白再取 256 字符做危险协议判定，防超长空白绕过；
-      // 2) 用单调指针 cachedCloseParen 与 failedParenUntil 确保任意嵌套/未闭合对抗输入严格 O(n)；
-      // 3) 若未闭合或超 2048 字符，一律破坏起始 '[' 阻断链接语法，绝不原样放行超长危险链接。
       let tStart = close + 2;
       while (tStart < len) {
-        const ch = input.charCodeAt(tStart);
+        const ch = work.charCodeAt(tStart);
         if (ch === 32 || ch === 9 || ch === 10 || ch === 13 || ch === 12) {
           tStart++;
         } else {
           break;
         }
       }
-      const headSample = input.slice(tStart, Math.min(len, tStart + 256));
+      const headSample = work.slice(tStart, Math.min(len, tStart + 256));
       const headDangerous = all || isDangerousLinkTarget(headSample);
-      const rawLabel = input.slice(open + 1, close);
+      const rawLabel = work.slice(open + 1, close);
       const cleanLabel = rawLabel.includes("[")
         ? neutralizeMarkdownLinksLinear(rawLabel, { all, _depth: depthLevel + 1 })
         : rawLabel;
       if (cleanLabel !== rawLabel) changed = true;
 
       if (cachedCloseParen !== -1 && cachedCloseParen < tStart) {
-        cachedCloseParen = input.indexOf(")", tStart);
+        cachedCloseParen = work.indexOf(")", tStart);
       }
       let closeParen = -1;
       if (cachedCloseParen !== -1 && tStart >= failedParenUntil) {
@@ -475,7 +572,7 @@ function neutralizeMarkdownLinksLinear(input, opts = {}) {
         let i = tStart;
         let parenDepth = 0;
         while (i < parenLimit) {
-          const code = input.charCodeAt(i);
+          const code = work.charCodeAt(i);
           if (code === 92 && i + 1 < parenLimit) {
             i += 2;
             continue;
@@ -497,37 +594,40 @@ function neutralizeMarkdownLinksLinear(input, opts = {}) {
       }
 
       if (closeParen === -1) {
-        // 未闭合或超 2048 上限：安全 fail-closed，移除起始 '[' 破坏 Markdown 链接语法
-        if (open > pos) parts.push(input.slice(pos, open));
+        if (open > pos) parts.push(work.slice(pos, open));
         parts.push(cleanLabel);
         pos = headDangerous ? tStart : close + 1;
         changed = true;
         continue;
       }
-      const target = input.slice(tStart, closeParen).trim();
+      const target = work.slice(tStart, closeParen).trim();
       if (headDangerous || isDangerousLinkTarget(target)) {
-        if (open > pos) parts.push(input.slice(pos, open));
+        if (open > pos) parts.push(work.slice(pos, open));
         parts.push(cleanLabel);
         pos = closeParen + 1;
         changed = true;
         continue;
       }
-      if (open > pos) parts.push(input.slice(pos, open));
-      parts.push("[" + cleanLabel + "]" + input.slice(close + 1, closeParen + 1));
+      if (open > pos) parts.push(work.slice(pos, open));
+      parts.push("[" + cleanLabel + "]" + work.slice(close + 1, closeParen + 1));
       pos = closeParen + 1;
       continue;
     }
 
     if (nextCode === 91) {
-      // '[' : reference link [label][ref] / [label][]
+      // '[' : reference link [label][ref] / [label][]（支持跨行 ref 与转义 \]）
       let closeRef = -1;
       const refLimit = Math.min(len, close + 3 + 999);
       for (let i = close + 2; i < refLimit; i++) {
-        const code = input.charCodeAt(i);
-        if (code === 10 || code === 13) break;
+        const code = work.charCodeAt(i);
         if (code === 92 && i + 1 < refLimit) {
           i++;
           continue;
+        }
+        if (code === 10) {
+          let k = i + 1;
+          while (k < len && (work.charCodeAt(k) === 32 || work.charCodeAt(k) === 9)) k++;
+          if (k >= len || work.charCodeAt(k) === 10) break;
         }
         if (code === 93) {
           closeRef = i;
@@ -535,35 +635,35 @@ function neutralizeMarkdownLinksLinear(input, opts = {}) {
         }
       }
       if (closeRef !== -1) {
-        const rawLabel = input.slice(open + 1, close);
+        const rawLabel = work.slice(open + 1, close);
         const cleanLabel = rawLabel.includes("[")
           ? neutralizeMarkdownLinksLinear(rawLabel, { all, _depth: depthLevel + 1 })
           : rawLabel;
         if (cleanLabel !== rawLabel) changed = true;
-        const refId = (input.slice(close + 2, closeRef).trim() || rawLabel.trim()).toLowerCase();
+        const refId = normalizeRefId(work.slice(close + 2, closeRef) || rawLabel);
         if (all || dangerousRefs.has(refId)) {
-          if (open > pos) parts.push(input.slice(pos, open));
+          if (open > pos) parts.push(work.slice(pos, open));
           parts.push(cleanLabel);
           pos = closeRef + 1;
           changed = true;
           continue;
         }
-        if (open > pos) parts.push(input.slice(pos, open));
-        parts.push("[" + cleanLabel + "]" + input.slice(close + 1, closeRef + 1));
+        if (open > pos) parts.push(work.slice(pos, open));
+        parts.push("[" + cleanLabel + "]" + work.slice(close + 1, closeRef + 1));
         pos = closeRef + 1;
         continue;
       }
     }
 
-    // Shortcut reference link [click] (排除定义行 [click]:)
+    // Shortcut reference link [click] / 跨行 [a\nb]
     if (nextCode !== 58 && dangerousRefs.size > 0) {
-      const rawLabel = input.slice(open + 1, close);
-      const refId = rawLabel.trim().toLowerCase();
+      const rawLabel = work.slice(open + 1, close);
+      const refId = normalizeRefId(rawLabel);
       if (dangerousRefs.has(refId)) {
         const cleanLabel = rawLabel.includes("[")
           ? neutralizeMarkdownLinksLinear(rawLabel, { all, _depth: depthLevel + 1 })
           : rawLabel;
-        if (open > pos) parts.push(input.slice(pos, open));
+        if (open > pos) parts.push(work.slice(pos, open));
         parts.push(cleanLabel);
         pos = close + 1;
         changed = true;
@@ -572,11 +672,11 @@ function neutralizeMarkdownLinksLinear(input, opts = {}) {
     }
 
     // 即使外层 `[...]` 不是链接，内部若嵌套了 `[b](javascript:...)` 也必须检查
-    const rawInside = input.slice(open + 1, close);
+    const rawInside = work.slice(open + 1, close);
     if (rawInside.includes("](") || rawInside.includes("][")) {
       const cleanInside = neutralizeMarkdownLinksLinear(rawInside, { all, _depth: depthLevel + 1 });
       if (cleanInside !== rawInside) {
-        if (open > pos) parts.push(input.slice(pos, open));
+        if (open > pos) parts.push(work.slice(pos, open));
         parts.push("[" + cleanInside + "]");
         pos = close + 1;
         changed = true;
@@ -584,41 +684,12 @@ function neutralizeMarkdownLinksLinear(input, opts = {}) {
       }
     }
 
-    parts.push(input.slice(pos, close + 1));
+    parts.push(work.slice(pos, close + 1));
     pos = close + 1;
   }
 
   if (!changed) return input;
-
-  let out = parts.join("");
-
-  if (defLineDrop.size > 0 || all) {
-    const outLines = out.split("\n");
-    const kept = [];
-    for (let idx = 0; idx < outLines.length; idx++) {
-      const line = outLines[idx];
-      const def = line.match(REF_DEF_LINE_RE);
-      if (def) {
-        const refId = def[1].trim().toLowerCase();
-        const hasInlineTarget = Boolean((def[2] || "").trim());
-        if (all || dangerousRefs.has(refId)) {
-          if (
-            !hasInlineTarget &&
-            idx + 1 < outLines.length &&
-            outLines[idx + 1].trim() &&
-            !/^\s{0,3}\[[^\]\n]+\]:/.test(outLines[idx + 1])
-          ) {
-            idx++;
-          }
-          continue;
-        }
-      }
-      kept.push(line);
-    }
-    out = kept.join("\n");
-  }
-
-  return out;
+  return parts.join("");
 }
 
 function escapeAngleOutsideCodeLinear(input) {

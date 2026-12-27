@@ -135,6 +135,17 @@ test("回归：sanitizeUntrusted 白名单收口，非白名单标签与 javascr
   assert.ok(!sanitizeUntrusted(escBracketFull).text.includes("javascript:"));
   assert.equal(sanitizeUntrusted(escBracketFull).text.trim(), "click");
 
+  // 跨行引用标签定义与空白归一匹配全部中和并删除定义行
+  const mlDef1 = "[Foo\n  bar]: javascript:alert(1)\n\n[Baz][Foo bar]";
+  assert.ok(!sanitizeUntrusted(mlDef1).text.includes("javascript:"));
+  assert.equal(sanitizeUntrusted(mlDef1).text.trim(), "Baz");
+  const mlDef2 = "[a\nb]\n\n[a\nb]: javascript:alert(1)";
+  assert.ok(!sanitizeUntrusted(mlDef2).text.includes("javascript:"));
+  assert.equal(sanitizeUntrusted(mlDef2).text.trim(), "a\nb");
+  const mlDef3 = "[a\nb]: javascript:alert(1)\n\n[a b]";
+  assert.ok(!sanitizeUntrusted(mlDef3).text.includes("javascript:"));
+  assert.equal(sanitizeUntrusted(mlDef3).text.trim(), "a b");
+
   const longLeadSpaceLink = `[x](${" ".repeat(2100)}javascript:alert(1))`;
   assert.ok(!sanitizeUntrusted(longLeadSpaceLink).text.includes("[x]("));
 
