@@ -15,9 +15,6 @@
     "start": "node ./src/mcp/server.js",
     "cli": "node ./src/cli.js",
     "test": "node --test ./test/*.test.mjs",
-    "check": "node --check ./src/runtime/standalone-ctx.js && node --check ./src/mcp/server.js && node --check ./src/cli.js"
-  },
-  "dependencies": {
-    "qrcode": "^1.5.4"
+    "check": "node --check ./src/core/qrcode.js && node --check ./src/runtime/standalone-ctx.js && node --check ./src/mcp/server.js && node --check ./src/cli.js"
   }
 }
