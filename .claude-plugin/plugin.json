@@ -20,5 +20,12 @@
     "asr",
     "prompt-injection"
   ],
-  "mcpServers": "./.mcp.json"
+  "mcpServers": {
+    "video-reader": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/src/mcp/server.js"
+      ]
+    }
+  }
 }

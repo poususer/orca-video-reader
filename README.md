@@ -12,9 +12,9 @@
 
 ## Quick Start / 快速上手
 
-### Option 1 · One-Command Plugin Import via Magpie or Claude Code / 通过 Magpie 或 Claude Code 一键导入（推荐多 Agent）
+### Option 1 · One-Command Multi-Agent Import via Magpie / 通过 Magpie 一键导入（推荐多 Agent）
 
-This repo ships a standard `.claude-plugin/plugin.json` + `.mcp.json` + companion `skills/video-reader/SKILL.md`. One command registers both the local MCP server and the agent workflow across all your agents:
+This repo ships a standard `.claude-plugin/plugin.json` (with inline MCP server config) plus a companion `skills/video-reader/SKILL.md`. One command registers both the local MCP server and the agent workflow across all your agents in Magpie:
 
 ```bash
 # Magpie (distributes MCP + companion skill to Claude, Codex, Antigravity, CodeBuddy, etc.)

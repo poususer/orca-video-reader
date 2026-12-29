@@ -29,22 +29,40 @@ test("package.json exposes neutral video-reader-mcp package metadata, bin sheban
   }
 });
 
-test("Claude/Magpie plugin manifest, .mcp.json, and companion SKILL.md are valid and self-consistent", () => {
+test("Magpie/Claude plugin manifest declares inline MCP server without root .mcp.json collision", () => {
+  assert.equal(
+    fs.existsSync(path.join(ROOT, ".mcp.json")),
+    false,
+    "root .mcp.json must not exist (it collides with Claude Code project-scoped MCP loading)"
+  );
+
   const plugin = readJson(".claude-plugin/plugin.json");
-  const mcp = readJson(".mcp.json");
-
   assert.equal(plugin.name, "video-reader");
-  assert.equal(plugin.mcpServers, "./.mcp.json");
-  assert.ok(mcp.mcpServers && mcp.mcpServers["video-reader"], ".mcp.json must declare video-reader server");
-  assert.equal(mcp.mcpServers["video-reader"].command, "node");
-  assert.deepEqual(mcp.mcpServers["video-reader"].args, ["${CLAUDE_PLUGIN_ROOT}/src/mcp/server.js"]);
+  const serverCfg = plugin.mcpServers && plugin.mcpServers["video-reader"];
+  assert.ok(serverCfg, "plugin.json must inline mcpServers.video-reader");
+  assert.equal(serverCfg.command, "node");
+  assert.deepEqual(serverCfg.args, ["${CLAUDE_PLUGIN_ROOT}/src/mcp/server.js"]);
 
-  const targetScript = mcp.mcpServers["video-reader"].args[0].replace("${CLAUDE_PLUGIN_ROOT}/", "");
+  const targetScript = serverCfg.args[0].replace("${CLAUDE_PLUGIN_ROOT}/", "");
   assert.ok(fs.existsSync(path.join(ROOT, targetScript)), `MCP script missing: ${targetScript}`);
+});
 
+test("companion SKILL.md matches actual MCP server tool schemas", () => {
   const skillPath = path.join(ROOT, "skills", "video-reader", "SKILL.md");
   assert.ok(fs.existsSync(skillPath), "companion skills/video-reader/SKILL.md must exist");
   const skillText = fs.readFileSync(skillPath, "utf8");
+  const serverSource = fs.readFileSync(path.join(ROOT, "src", "mcp", "server.js"), "utf8");
+
   assert.match(skillText, /^---\r?\nname:\s*video-reader\r?\n/);
   assert.match(skillText, /<untrusted_video_content/);
+
+  // Verify documented parameter names match src/mcp/server.js schemas
+  assert.match(skillText, /archive\.id/);
+  assert.match(skillText, /textlib_show\(\{\s*ref,\s*view:\s*"cleaned",\s*startLine,\s*endLine\s*\}\)/);
+  assert.match(skillText, /textlib_save_digest\(\{\s*ref,\s*digest\s*\}\)/);
+  assert.doesNotMatch(skillText, /\bitemId\b|\boffset\b/);
+
+  for (const key of ["ref", "startLine", "endLine", "digest"]) {
+    assert.ok(serverSource.includes(key), `expected server.js to define schema field: ${key}`);
+  }
 });
