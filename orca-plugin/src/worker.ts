@@ -4,7 +4,7 @@ import http from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { OrcaWorkerApi } from 'orca/worker'
-import QRCode from 'qrcode'
+import { renderQrHalfBlock, renderQrSvg } from '../../src/core/qrcode.js'
 import { createStandaloneRuntime } from '../../src/runtime/standalone-ctx.js'
 import { clearBiliSession, createBiliQrLogin, pollBiliQrLogin } from '../../src/runtime/bili-auth.js'
 import {
@@ -36,29 +36,6 @@ function closeQrServer() {
     // ignore
   }
   activeQrServer = null
-}
-
-function renderHalfBlockQr(url: string, margin = 1): string {
-  const qr = QRCode.create(url, { errorCorrectionLevel: 'L' })
-  const size = qr.modules.size
-  const total = size + margin * 2
-  const dark = (r: number, c: number) => {
-    const rr = r - margin
-    const cc = c - margin
-    if (rr < 0 || cc < 0 || rr >= size || cc >= size) return false
-    return Boolean(qr.modules.get(rr, cc))
-  }
-  const lines: string[] = []
-  for (let r = 0; r < total; r += 2) {
-    let line = ''
-    for (let c = 0; c < total; c++) {
-      const top = dark(r, c)
-      const bot = r + 1 < total ? dark(r + 1, c) : false
-      line += top && bot ? '█' : top ? '▀' : bot ? '▄' : ' '
-    }
-    lines.push(line)
-  }
-  return lines.join('\n')
 }
 
 async function startEphemeralQrPage(svgMarkup: string): Promise<string> {
@@ -389,8 +366,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('bili.qrStart', async () => {
     try {
       const qr = await createBiliQrLogin()
-      const qrAscii = renderHalfBlockQr(qr.url, 1)
-      const qrSvg = await QRCode.toString(qr.url, { type: 'svg', margin: 2, width: 260 })
+      const qrAscii = renderQrHalfBlock(qr.url, 1)
+      const qrSvg = renderQrSvg(qr.url, { margin: 2, width: 260 })
       const qrPageUrl = await startEphemeralQrPage(qrSvg).catch(() => '')
       return { ok: true, qrcodeKey: qr.qrcodeKey, qrAscii, qrPageUrl, url: qr.url }
     } catch (e: any) {
