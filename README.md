@@ -1,26 +1,55 @@
 <p align="center">
-  <img src="./assets/readme/hero.svg" width="100%" alt="Video Reader — Turn YouTube, X, TikTok, Bilibili, Douyin and 1,000+ video sites into a searchable, prompt-injection-isolated local note library for AI agents">
+  <img src="./assets/readme/hero.svg" width="100%" alt="Video Reader MCP — Turn YouTube, X, TikTok, Bilibili, Douyin and 1,000+ video sites into a searchable, prompt-injection-isolated local note library for AI agents">
 </p>
 
-> 把 YouTube、X、TikTok、B 站、抖音等全球 1,000+ 平台视频变成可检索、防提示词注入的本地笔记库 —— 原生 **Orca 插件** + 独立 **MCP Server**（一套本地代码，所有 AI Agent 共享同一份文本库）。
+> **Standalone Prompt-Injection-Isolated Video MCP Server** for **Claude Code, Codex CLI, Cursor, Magpie, and any stdio MCP client** — with an optional native **Orca sidebar panel**. No Orca required; every agent shares the same local note library.
+>
+> 把 YouTube、X、TikTok、B 站、抖音等全球 1,000+ 平台视频变成可检索、防提示词注入的本地笔记库 —— **独立零依赖 MCP Server（无需 Orca，通吃 Claude Code / Codex / Cursor / Magpie）** + 可选原生 **Orca 可视化侧边栏插件**（一套代码，所有 AI Agent 共享同一份本地文本库）。
 
 <p align="center">
-  <img src="./images/screenshot-panel.png" width="100%" alt="Video Reader Orca sidebar panel with built-in tool-less reader, 5-layer prompt-injection quarantine, and pointer-mode MCP output">
+  <img src="./images/screenshot-panel.png" width="100%" alt="Video Reader optional Orca sidebar panel with built-in tool-less reader, 5-layer prompt-injection quarantine, and pointer-mode MCP output">
 </p>
 
 ## Quick Start / 快速上手
 
-### Option 1 · Install in Orca / 作为 Orca 插件安装
+### Option 1 · One-Command Plugin Import via Magpie or Claude Code / 通过 Magpie 或 Claude Code 一键导入（推荐多 Agent）
+
+This repo ships a standard `.claude-plugin/plugin.json` + `.mcp.json` + companion `skills/video-reader/SKILL.md`. One command registers both the local MCP server and the agent workflow across all your agents:
 
 ```bash
-orca plugin install https://github.com/poususer/orca-video-reader
+# Magpie (distributes MCP + companion skill to Claude, Codex, Antigravity, CodeBuddy, etc.)
+magpie library plugin import poususer/orca-video-reader
+
+# Or register only the MCP server in Magpie (after npm publish or with local path)
+magpie library mcp add video-reader npx -y video-reader-mcp
 ```
 
-Open the **Video Reader** sidebar panel in Orca to paste video URLs, sign in to Bilibili via local QR code, enable the built-in tool-less reader, and connect or disconnect your Orca Bots in one click.
+### Option 2 · Standalone MCP Server (Claude Code / Codex / Cursor / Any MCP Client, No Orca Needed) / 独立 MCP 接入（无需 Orca）
 
-### Option 2 · Standalone MCP Server (No Orca Needed) / 独立 MCP 接入
+**Via npm (`npx`, zero-clone once published to npm):**
 
-Works with **Claude Code**, **Codex CLI**, **Cursor**, or any stdio MCP client — each agent spawns `src/mcp/server.js` on demand and shares the same local note library:
+```bash
+# Claude Code
+claude mcp add video-reader -- npx -y video-reader-mcp
+
+# Codex CLI
+codex mcp add video-reader -- npx -y video-reader-mcp
+```
+
+Or drop this into **Cursor / Windsurf / Claude Desktop** MCP JSON config:
+
+```json
+{
+  "mcpServers": {
+    "video-reader": {
+      "command": "npx",
+      "args": ["-y", "video-reader-mcp"]
+    }
+  }
+}
+```
+
+**Or directly from GitHub source (works offline / before npm release):**
 
 ```bash
 git clone https://github.com/poususer/orca-video-reader.git
@@ -35,11 +64,23 @@ codex mcp add video-reader -- node ./src/mcp/server.js
 
 Once connected, paste any video link in chat and ask your agent to summarize or search past notes.
 
+### Option 3 · Optional Orca Visual Sidebar Panel / 可选：作为 Orca 可视化插件安装
+
+```bash
+orca plugin install https://github.com/poususer/orca-video-reader
+```
+
+Open the **Video Reader** sidebar panel in Orca to paste video URLs, sign in to Bilibili via local QR code, enable the built-in tool-less reader, and connect or disconnect your Orca Bots in one click. It reads and writes the exact same `~/.video-understand-mcp/` note library as standalone MCP.
+
 ### Uninstalling & Disconnecting MCP / 卸载与断开接入
 
 Before uninstalling the plugin, disconnect any registered MCP bots either by toggling off each bot's switch in the **MCP Agents** card in the panel, or via CLI:
 
 ```bash
+# Magpie
+magpie library plugin rm video-reader
+# or: magpie library mcp rm video-reader
+
 # Orca Bot
 orca bot tools rm video-reader --bot <YourBotName>
 

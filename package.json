@@ -1,13 +1,46 @@
 {
-  "name": "video-understand-mcp",
+  "name": "video-reader-mcp",
   "version": "0.6.0",
-  "description": "Video Reader for Orca & MCP: read YouTube, X, TikTok, Bilibili, Douyin & 1000+ video sites into a searchable local note library with dual-mode ASR and prompt-injection defense.",
+  "description": "Prompt-injection-isolated Video Reader MCP server & Orca plugin: read YouTube, X, TikTok, Bilibili, Douyin & 1,000+ video sites into a shared searchable local note library with dual-mode ASR.",
   "type": "module",
   "license": "MIT",
+  "author": "poususer",
+  "homepage": "https://github.com/poususer/orca-video-reader#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/poususer/orca-video-reader.git"
+  },
+  "bugs": {
+    "url": "https://github.com/poususer/orca-video-reader/issues"
+  },
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "claude-code",
+    "codex",
+    "cursor",
+    "magpie",
+    "orca-plugin",
+    "video-transcript",
+    "youtube",
+    "bilibili",
+    "douyin",
+    "yt-dlp",
+    "asr",
+    "prompt-injection"
+  ],
   "engines": {
     "node": ">=20.0.0"
   },
+  "files": [
+    "src/",
+    "README.md",
+    "LICENSE"
+  ],
   "bin": {
+    "video-reader-mcp": "./src/mcp/server.js",
+    "video-reader-cli": "./src/cli.js",
     "video-understand-mcp": "./src/mcp/server.js",
     "video-understand": "./src/cli.js"
   },

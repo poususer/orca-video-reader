@@ -1,0 +1,24 @@
+{
+  "name": "video-reader",
+  "version": "0.6.0",
+  "description": "Turn YouTube, X, TikTok, Bilibili, Douyin and 1,000+ video sites into a searchable, prompt-injection-isolated local note library for AI agents via MCP.",
+  "author": {
+    "name": "poususer",
+    "url": "https://github.com/poususer"
+  },
+  "repository": "https://github.com/poususer/orca-video-reader",
+  "homepage": "https://github.com/poususer/orca-video-reader",
+  "license": "MIT",
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "video",
+    "transcript",
+    "youtube",
+    "bilibili",
+    "douyin",
+    "asr",
+    "prompt-injection"
+  ],
+  "mcpServers": "./.mcp.json"
+}
