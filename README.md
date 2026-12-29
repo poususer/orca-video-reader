@@ -119,6 +119,7 @@ Video Reader runs locally (`trusted-worker`) so the Orca sidebar panel and stand
 ### Network Hosts & Local Loopback Server
 
 - **Platform extraction**: `api.bilibili.com`, `passport.bilibili.com` (Bilibili QR login), `iesdouyin.com` / `v.douyin.com`, and user-supplied video URLs (validated by an SSRF guard blocking localhost/private IPs).
+- **Generic `yt-dlp` extraction**: on direct (non-proxy) connections, the tool resolves the redirect chain itself with a controlled request and re-checks every hop against the same SSRF guard (blocking localhost / private IPs / cloud metadata endpoints). `yt-dlp` has no built-in redirect-limit option, so this is a best-effort guard; complete egress enforcement would require running `yt-dlp` behind a validating network proxy.
 - **Optional user-configured APIs**: cloud ASR endpoints and HTTP Quarantined Reader endpoints you explicitly configure.
 - **Optional offline model & venv install**: `huggingface.co` / `hf-mirror.com` (model files, SHA-256 verified before activation) and `pypi.org` / `files.pythonhosted.org` (pinned Python ASR wheels installed into `~/.video-understand-mcp/venv`), contacted only when you click **Download Offline Model**.
 - **Ephemeral `127.0.0.1` loopback server**: started strictly on `127.0.0.1` with a random port and random token only while displaying the HD Bilibili QR login page, and automatically shut down as soon as login confirms or after 5 minutes.

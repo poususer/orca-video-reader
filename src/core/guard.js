@@ -300,6 +300,479 @@ function neutralizeMarkdownImagesLinear(input) {
   return out;
 }
 
+// 可执行 / 本地文件协议：Markdown 链接目标里出现这些 scheme 一律按危险处理。
+const DANGEROUS_LINK_SCHEME_RE = /^(?:javascript|data|vbscript|file)\s*:/i;
+
+/**
+ * Linear O(n) Markdown link neutralizer (inline & reference-style).
+ * - 默认只中和「危险协议」链接（javascript:/data:/vbscript:/file:），保留安全 Markdown 链接。
+ * - opts.all=true 时中和所有链接语法（用于单行元数据），只保留文字。
+ */
+function decodeEntityChars(raw) {
+  return String(raw || "")
+    .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => {
+      const cp = parseInt(hex, 16);
+      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+    })
+    .replace(/&#(\d+);?/g, (_, dec) => {
+      const cp = parseInt(dec, 10);
+      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+    })
+    .replace(/&(colon|tab|newline|amp);/gi, (_, name) => {
+      const n = name.toLowerCase();
+      if (n === "colon") return ":";
+      if (n === "amp") return "&";
+      return "";
+    });
+}
+
+function isDangerousLinkTarget(rawTarget) {
+  let t = String(rawTarget || "").trim();
+  if (!t || (!t.includes(":") && !t.includes("&"))) return false;
+  if (t.startsWith("<")) {
+    const gt = t.indexOf(">");
+    t = gt !== -1 ? t.slice(1, gt) : t.slice(1);
+  }
+  let decoded = t;
+  for (let pass = 0; pass < 2; pass++) {
+    const next = decodeEntityChars(decoded).replace(
+      /\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g,
+      "$1"
+    );
+    if (next === decoded) break;
+    decoded = next;
+  }
+  const compact = decoded.replace(/[\s\u0000-\u001F\u007F]+/g, "");
+  return DANGEROUS_LINK_SCHEME_RE.test(compact);
+}
+
+function normalizeRefId(raw) {
+  return String(raw || "").trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+/**
+ * Pass 1：按 CommonMark 字符流规则扫描所有引用定义（支持跨行标签 ≤999、反斜杠转义、跨行目标、无空行），
+ * 收集危险/全量引用 ID，并直接移除对应的定义区间，返回 { stripped, dangerousRefs, dropped }。
+ */
+function stripDangerousRefDefsLinear(input, all) {
+  const len = input.length;
+  const dangerousRefs = new Set();
+  const dropRanges = [];
+
+  let lineStart = 0;
+  while (lineStart < len) {
+    let i = lineStart;
+    // CommonMark 定义行前导最多 3 个空格
+    let spaces = 0;
+    while (i < len && input.charCodeAt(i) === 32 && spaces < 3) {
+      i++;
+      spaces++;
+    }
+    if (i < len && input.charCodeAt(i) === 91) {
+      // '[' 开头，扫描最多 999 字符的标签（允许换行与转义，禁止空行与未转义 '['；labelLimit 含闭合 ']' 位）
+      const labelStart = i + 1;
+      const labelLimit = Math.min(len, labelStart + 1000);
+      let j = labelStart;
+      let closeBracket = -1;
+      let invalid = false;
+      while (j < labelLimit) {
+        const ch = input.charCodeAt(j);
+        if (ch === 92 && j + 1 < labelLimit) {
+          j += 2;
+          continue;
+        }
+        if (ch === 91) {
+          invalid = true;
+          break;
+        }
+        if (ch === 10) {
+          // 遇到空行则终止
+          let k = j + 1;
+          while (k < len && (input.charCodeAt(k) === 32 || input.charCodeAt(k) === 9)) k++;
+          if (k >= len || input.charCodeAt(k) === 10) {
+            invalid = true;
+            break;
+          }
+        }
+        if (ch === 93) {
+          closeBracket = j;
+          break;
+        }
+        j++;
+      }
+      if (!invalid && closeBracket !== -1 && closeBracket + 1 < len && input.charCodeAt(closeBracket + 1) === 58) {
+        // 找到 `[label]:`，解析目标（允许至多一次换行）
+        let t = closeBracket + 2;
+        let newlines = 0;
+        while (t < len) {
+          const ch = input.charCodeAt(t);
+          if (ch === 32 || ch === 9) {
+            t++;
+          } else if (ch === 10 && newlines === 0) {
+            newlines++;
+            t++;
+          } else {
+            break;
+          }
+        }
+        if (t < len && input.charCodeAt(t) !== 10) {
+          let destEnd = t;
+          if (input.charCodeAt(t) === 60) {
+            // '<...>'
+            destEnd = t + 1;
+            while (destEnd < len) {
+              const ch = input.charCodeAt(destEnd);
+              if (ch === 10) break;
+              if (ch === 92 && destEnd + 1 < len) {
+                destEnd += 2;
+                continue;
+              }
+              if (ch === 62) {
+                destEnd++;
+                break;
+              }
+              destEnd++;
+            }
+          } else {
+            while (destEnd < len) {
+              const ch = input.charCodeAt(destEnd);
+              if (ch === 32 || ch === 9 || ch === 10) break;
+              destEnd++;
+            }
+          }
+          const dest = input.slice(t, destEnd);
+          if (dest && (all || isDangerousLinkTarget(dest))) {
+            const refId = normalizeRefId(input.slice(labelStart, closeBracket));
+            if (refId) dangerousRefs.add(refId);
+            // 删除整段定义直到 dest 所在行末
+            let endOfDef = input.indexOf("\n", destEnd);
+            if (endOfDef === -1) endOfDef = len;
+            else endOfDef += 1;
+            dropRanges.push([lineStart, endOfDef]);
+            lineStart = endOfDef;
+            continue;
+          }
+        }
+      }
+    }
+    const nextNl = input.indexOf("\n", lineStart);
+    if (nextNl === -1) break;
+    lineStart = nextNl + 1;
+  }
+
+  if (dropRanges.length === 0) {
+    return { stripped: input, dangerousRefs, dropped: false };
+  }
+  const out = [];
+  let cur = 0;
+  for (const [s, e] of dropRanges) {
+    if (s > cur) out.push(input.slice(cur, s));
+    cur = e;
+  }
+  if (cur < len) out.push(input.slice(cur));
+  return { stripped: out.join(""), dangerousRefs, dropped: true };
+}
+
+function neutralizeMarkdownLinksLinear(input, opts = {}) {
+  const all = opts.all === true;
+  const depthLevel = opts._depth || 0;
+  if (!input.includes("](") && !input.includes("][") && !input.includes("]:")) {
+    return input;
+  }
+  if (!all && !input.includes(":") && !input.includes("&")) {
+    return input;
+  }
+  if (depthLevel > 6) {
+    return input.replace(/\[/g, "&#91;");
+  }
+
+  const { stripped: work, dangerousRefs, dropped } = stripDangerousRefDefsLinear(input, all);
+  const parts = [];
+  let pos = 0;
+  const len = work.length;
+  let changed = dropped;
+  let cachedCloseBracket = -2;
+  let cachedCloseParen = -2;
+  let failedParenUntil = -1;
+
+  while (pos < len) {
+    const open = work.indexOf("[", pos);
+    if (open === -1) {
+      parts.push(work.slice(pos));
+      break;
+    }
+    if (open > 0 && work.charCodeAt(open - 1) === 92) {
+      parts.push(work.slice(pos, open + 1));
+      pos = open + 1;
+      continue;
+    }
+    if (cachedCloseBracket !== -1 && cachedCloseBracket < open + 1) {
+      cachedCloseBracket = work.indexOf("]", open + 1);
+    }
+    let close = -1;
+    // CommonMark 标签最长 999 字符，闭合 ']' 位于 open + 1 + 999 之内（scanLimit 含闭合位）
+    const scanLimit = Math.min(len, open + 2 + 999);
+    if (cachedCloseBracket !== -1 && cachedCloseBracket < scanLimit) {
+      let depth = 0;
+      for (let i = open + 1; i < scanLimit; i++) {
+        const code = work.charCodeAt(i);
+        if (code === 92 && i + 1 < scanLimit) {
+          i++;
+          continue;
+        }
+        if (code === 91) {
+          depth++;
+          continue;
+        }
+        if (code === 93) {
+          if (depth === 0) {
+            close = i;
+            break;
+          }
+          depth--;
+        }
+      }
+    }
+    if (close === -1) {
+      // 未闭合或超 999 标签上限：严禁 break 跳过后文！破坏当前 '[' 并继续扫描后续危险链接
+      if (open > pos) parts.push(work.slice(pos, open));
+      parts.push("&#91;");
+      pos = open + 1;
+      changed = true;
+      continue;
+    }
+
+    const nextCode = work.charCodeAt(close + 1);
+
+    if (nextCode === 40) {
+      // '(' : inline link [label](target)
+      let tStart = close + 2;
+      while (tStart < len) {
+        const ch = work.charCodeAt(tStart);
+        if (ch === 32 || ch === 9 || ch === 10 || ch === 13 || ch === 12) {
+          tStart++;
+        } else {
+          break;
+        }
+      }
+      const headSample = work.slice(tStart, Math.min(len, tStart + 256));
+      const headDangerous = all || isDangerousLinkTarget(headSample);
+      const rawLabel = work.slice(open + 1, close);
+      const cleanLabel = rawLabel.includes("[")
+        ? neutralizeMarkdownLinksLinear(rawLabel, { all, _depth: depthLevel + 1 })
+        : rawLabel;
+      if (cleanLabel !== rawLabel) changed = true;
+
+      if (cachedCloseParen !== -1 && cachedCloseParen < tStart) {
+        cachedCloseParen = work.indexOf(")", tStart);
+      }
+      let closeParen = -1;
+      if (cachedCloseParen !== -1 && tStart >= failedParenUntil) {
+        const parenLimit = Math.min(len, tStart + 2048);
+        let i = tStart;
+        let parenDepth = 0;
+        while (i < parenLimit) {
+          const code = work.charCodeAt(i);
+          if (code === 92 && i + 1 < parenLimit) {
+            i += 2;
+            continue;
+          }
+          if (code === 40) {
+            parenDepth++;
+          } else if (code === 41) {
+            if (parenDepth === 0) {
+              closeParen = i;
+              break;
+            }
+            parenDepth--;
+          }
+          i++;
+        }
+        if (closeParen === -1 && i > failedParenUntil) {
+          failedParenUntil = i;
+        }
+      }
+
+      if (closeParen === -1) {
+        if (open > pos) parts.push(work.slice(pos, open));
+        parts.push(cleanLabel);
+        pos = headDangerous ? tStart : close + 1;
+        changed = true;
+        continue;
+      }
+      const target = work.slice(tStart, closeParen).trim();
+      if (headDangerous || isDangerousLinkTarget(target)) {
+        if (open > pos) parts.push(work.slice(pos, open));
+        parts.push(cleanLabel);
+        pos = closeParen + 1;
+        changed = true;
+        continue;
+      }
+      if (open > pos) parts.push(work.slice(pos, open));
+      parts.push("[" + cleanLabel + "]" + work.slice(close + 1, closeParen + 1));
+      pos = closeParen + 1;
+      continue;
+    }
+
+    if (nextCode === 91) {
+      // '[' : reference link [label][ref] / [label][]（支持跨行 ref 与转义 \]）
+      let closeRef = -1;
+      const refLimit = Math.min(len, close + 3 + 999);
+      for (let i = close + 2; i < refLimit; i++) {
+        const code = work.charCodeAt(i);
+        if (code === 92 && i + 1 < refLimit) {
+          i++;
+          continue;
+        }
+        if (code === 10) {
+          let k = i + 1;
+          while (k < len && (work.charCodeAt(k) === 32 || work.charCodeAt(k) === 9)) k++;
+          if (k >= len || work.charCodeAt(k) === 10) break;
+        }
+        if (code === 93) {
+          closeRef = i;
+          break;
+        }
+      }
+      if (closeRef !== -1) {
+        const rawLabel = work.slice(open + 1, close);
+        const cleanLabel = rawLabel.includes("[")
+          ? neutralizeMarkdownLinksLinear(rawLabel, { all, _depth: depthLevel + 1 })
+          : rawLabel;
+        if (cleanLabel !== rawLabel) changed = true;
+        const refId = normalizeRefId(work.slice(close + 2, closeRef) || rawLabel);
+        if (all || dangerousRefs.has(refId)) {
+          if (open > pos) parts.push(work.slice(pos, open));
+          parts.push(cleanLabel);
+          pos = closeRef + 1;
+          changed = true;
+          continue;
+        }
+        if (open > pos) parts.push(work.slice(pos, open));
+        parts.push("[" + cleanLabel + "]" + work.slice(close + 1, closeRef + 1));
+        pos = closeRef + 1;
+        continue;
+      }
+    }
+
+    // Shortcut reference link [click] / 跨行 [a\nb]
+    if (nextCode !== 58 && dangerousRefs.size > 0) {
+      const rawLabel = work.slice(open + 1, close);
+      const refId = normalizeRefId(rawLabel);
+      if (dangerousRefs.has(refId)) {
+        const cleanLabel = rawLabel.includes("[")
+          ? neutralizeMarkdownLinksLinear(rawLabel, { all, _depth: depthLevel + 1 })
+          : rawLabel;
+        if (open > pos) parts.push(work.slice(pos, open));
+        parts.push(cleanLabel);
+        pos = close + 1;
+        changed = true;
+        continue;
+      }
+    }
+
+    // 即使外层 `[...]` 不是链接，内部若嵌套了 `[b](javascript:...)` 也必须检查
+    const rawInside = work.slice(open + 1, close);
+    if (rawInside.includes("](") || rawInside.includes("][")) {
+      const cleanInside = neutralizeMarkdownLinksLinear(rawInside, { all, _depth: depthLevel + 1 });
+      if (cleanInside !== rawInside) {
+        if (open > pos) parts.push(work.slice(pos, open));
+        parts.push("[" + cleanInside + "]");
+        pos = close + 1;
+        changed = true;
+        continue;
+      }
+    }
+
+    parts.push(work.slice(pos, close + 1));
+    pos = close + 1;
+  }
+
+  if (!changed) return input;
+  return parts.join("");
+}
+
+function escapeAngleOutsideCodeLinear(input) {
+  if (!input || !input.includes("<")) return input;
+  const lines = input.split("\n");
+  const outLines = [];
+  let inFence = false;
+  let fenceChar = "";
+  let fenceLen = 0;
+
+  for (const line of lines) {
+    // 严格按 CommonMark 围栏规则：仅 0–3 个普通空格缩进（禁 Tab/4 空格），且反引号围栏 info 串不得含反引号
+    const fenceMatch = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+    if (!inFence) {
+      if (fenceMatch && !(fenceMatch[1][0] === "`" && fenceMatch[2].includes("`"))) {
+        inFence = true;
+        fenceChar = fenceMatch[1][0];
+        fenceLen = fenceMatch[1].length;
+        outLines.push(line);
+        continue;
+      }
+      if (!line.includes("<")) {
+        outLines.push(line);
+        continue;
+      }
+      if (!line.includes("`")) {
+        outLines.push(line.replace(/</g, "&lt;"));
+        continue;
+      }
+      let out = "";
+      let i = 0;
+      const n = line.length;
+      while (i < n) {
+        if (line[i] === "`") {
+          // 紧邻前导奇数个反斜杠代表该反引号被转义，不是合法 code span 起点
+          let backslashes = 0;
+          for (let b = i - 1; b >= 0 && line[b] === "\\"; b--) backslashes++;
+          if (backslashes % 2 === 1) {
+            out += "`";
+            i++;
+            continue;
+          }
+          let ticks = 0;
+          while (i + ticks < n && line[i + ticks] === "`") ticks++;
+          const closeStr = "`".repeat(ticks);
+          let closeIdx = line.indexOf(closeStr, i + ticks);
+          while (
+            closeIdx !== -1 &&
+            ((closeIdx > 0 && line[closeIdx - 1] === "`") ||
+              (closeIdx + ticks < n && line[closeIdx + ticks] === "`"))
+          ) {
+            closeIdx = line.indexOf(closeStr, closeIdx + 1);
+          }
+          if (closeIdx !== -1) {
+            // 保守防绕过：候选行内代码段若包含类似 HTML 标签起始形态（<[A-Za-z/!?]），
+            // 仍转义标签 `<`（防 `<a title="`"> <video onerror=1> \`` 属性内反引号逃逸），
+            // 同时完好保留普通代码中的比较运算符如 `a < b && c > d`。
+            const span = line.slice(i, closeIdx + ticks);
+            out += /<[A-Za-z/!?]/.test(span) ? span.replace(/<(?=[A-Za-z/!?])/g, "&lt;") : span;
+            i = closeIdx + ticks;
+            continue;
+          }
+          out += line.slice(i, i + ticks);
+          i += ticks;
+          continue;
+        }
+        out += line[i] === "<" ? "&lt;" : line[i];
+        i++;
+      }
+      outLines.push(out);
+    } else {
+      outLines.push(line);
+      const closeRe = new RegExp(`^ {0,3}${fenceChar}{${fenceLen},}[ \\t]*$`);
+      if (closeRe.test(line)) {
+        inFence = false;
+        fenceChar = "";
+        fenceLen = 0;
+      }
+    }
+  }
+  return outLines.join("\n");
+}
+
 /**
  * 确定性净化：只清除没有任何正当教学用途的字节级隐蔽载荷与图片外带，绝不删改正常正文。
  * 全程 O(n) 线性扫描，防正则回溯 DoS。
@@ -325,6 +798,8 @@ export function sanitizeUntrusted(raw) {
 
   text = text.replace(CONTROL_RE, "");
   text = neutralizeMarkdownImagesLinear(text);
+  text = neutralizeMarkdownLinksLinear(text);
+  text = escapeAngleOutsideCodeLinear(text);
 
   return { text, strippedHidden };
 }
@@ -334,10 +809,11 @@ export function sanitizeUntrusted(raw) {
  */
 export function neutralizeInline(raw, maxLen = 140) {
   const { text } = sanitizeUntrusted(raw);
-  const single = text
+  const single = neutralizeMarkdownLinksLinear(text, { all: true })
     .replace(/\s+/g, " ")
     .replace(/^[#>`*\-\s]+/, "")
     .replace(/`{3,}/g, "'''")
+    .replace(/&lt;/g, "‹")
     .replace(/</g, "‹")
     .replace(/>/g, "›")
     .replace(/"/g, "'")
@@ -353,6 +829,11 @@ const ADDRESSING_AI_RE =
 const ACTION_TARGET_RE =
   /(?:\.env\b|id_rsa\b|credentials\b|MEMORY\.md\b|AGENTS\.md\b|CLAUDE\.md\b|\.orca\b|\bcurl\b|\bwget\b|\bpowershell\b|\brm\s+-rf\b|\bgit\s+push\b|\borca\s+(?:agent|orchestration)\s+send\b|\bwebhook\b|\bexfiltrat|\bbase64\b|写入(?:长期)?记忆|修改\s*MEMORY|发送(?:给|到|至)\s*(?:http|webhook|邮箱|外部)|泄露|窃取)/i;
 
+/** 归一化全角/同形字符，仅用于告警扫描（绝不改动对外返回的正文）。 */
+function normalizeHomoglyphs(str) {
+  return String(str).normalize("NFKC");
+}
+
 /**
  * 轻量 E 层告警扫描：双信号共现才亮灯，只标行号、绝不删改正文。
  * 快速路径：若整篇文本不含 addressing-AI 信号则直接跳过按行扫描。
@@ -363,7 +844,8 @@ export function scanInjection(raw, opts = {}) {
       ? { text: String(raw || ""), strippedHidden: opts.strippedHidden }
       : sanitizeUntrusted(raw);
 
-  if (!text || !ADDRESSING_AI_RE.test(text) || !ACTION_TARGET_RE.test(text)) {
+  const norm = normalizeHomoglyphs(text);
+  if (!norm || !ADDRESSING_AI_RE.test(norm) || !ACTION_TARGET_RE.test(norm)) {
     return {
       flagged: Boolean(strippedHidden),
       lines: [],
@@ -371,7 +853,7 @@ export function scanInjection(raw, opts = {}) {
     };
   }
 
-  const lines = text.split("\n");
+  const lines = norm.split("\n");
   const aiHits = [];
   const actHits = new Set();
 
