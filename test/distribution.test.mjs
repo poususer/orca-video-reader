@@ -78,16 +78,30 @@ test("manifest and lockfile versions stay synchronized and worker status.get exp
   assert.equal(lock.version, pkg.version, "package-lock.json version must match package.json");
 
   const { pathToFileURL } = await import("node:url");
-  const workerMod = await import(pathToFileURL(path.join(ROOT, "orca-plugin", "src", "worker.ts")).href);
-  const handlers = new Map();
-  workerMod.default({
-    panels: {
-      handle(name, fn) {
-        handlers.set(name, fn);
+  const os = await import("node:os");
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vr-dist-test-"));
+  const prevData = process.env.VIDEO_UNDERSTAND_DATA_DIR;
+  const prevLib = process.env.TEXTLIB_ROOT;
+  process.env.VIDEO_UNDERSTAND_DATA_DIR = path.join(tmpDir, "data");
+  process.env.TEXTLIB_ROOT = path.join(tmpDir, "textlib");
+  try {
+    const workerMod = await import(pathToFileURL(path.join(ROOT, "orca-plugin", "src", "worker.ts")).href);
+    const handlers = new Map();
+    workerMod.default({
+      panels: {
+        handle(name, fn) {
+          handlers.set(name, fn);
+        },
+        post() {},
       },
-      post() {},
-    },
-  });
-  const status = await handlers.get("status.get")();
-  assert.equal(status.pluginVersion, orcaManifest.version);
+    });
+    const status = await handlers.get("status.get")();
+    assert.equal(status.pluginVersion, orcaManifest.version);
+  } finally {
+    if (prevData === undefined) delete process.env.VIDEO_UNDERSTAND_DATA_DIR;
+    else process.env.VIDEO_UNDERSTAND_DATA_DIR = prevData;
+    if (prevLib === undefined) delete process.env.TEXTLIB_ROOT;
+    else process.env.TEXTLIB_ROOT = prevLib;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
