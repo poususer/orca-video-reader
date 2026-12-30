@@ -1,6 +1,6 @@
 {
   "name": "video-reader-mcp",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Standalone prompt-injection-isolated Video Reader MCP server (npm package; optional Orca sidebar plugin installs from GitHub): read YouTube, X, TikTok, Bilibili, Douyin & 1,000+ video sites into a shared searchable local note library with dual-mode ASR.",
   "type": "module",
   "license": "MIT",
