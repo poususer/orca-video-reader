@@ -66,3 +66,42 @@ test("companion SKILL.md matches actual MCP server tool schemas", () => {
     assert.ok(serverSource.includes(key), `expected server.js to define schema field: ${key}`);
   }
 });
+
+test("manifest and lockfile versions stay synchronized and worker status.get exposes pluginVersion", async () => {
+  const pkg = readJson("package.json");
+  const orcaManifest = readJson("orca-plugin.json");
+  const claudeManifest = readJson(".claude-plugin/plugin.json");
+  const lock = readJson("package-lock.json");
+
+  assert.equal(orcaManifest.version, pkg.version, "orca-plugin.json version must match package.json");
+  assert.equal(claudeManifest.version, pkg.version, ".claude-plugin/plugin.json version must match package.json");
+  assert.equal(lock.version, pkg.version, "package-lock.json version must match package.json");
+
+  const { pathToFileURL } = await import("node:url");
+  const os = await import("node:os");
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vr-dist-test-"));
+  const prevData = process.env.VIDEO_UNDERSTAND_DATA_DIR;
+  const prevLib = process.env.TEXTLIB_ROOT;
+  process.env.VIDEO_UNDERSTAND_DATA_DIR = path.join(tmpDir, "data");
+  process.env.TEXTLIB_ROOT = path.join(tmpDir, "textlib");
+  try {
+    const workerMod = await import(pathToFileURL(path.join(ROOT, "orca-plugin", "src", "worker.ts")).href);
+    const handlers = new Map();
+    workerMod.default({
+      panels: {
+        handle(name, fn) {
+          handlers.set(name, fn);
+        },
+        post() {},
+      },
+    });
+    const status = await handlers.get("status.get")();
+    assert.equal(status.pluginVersion, orcaManifest.version);
+  } finally {
+    if (prevData === undefined) delete process.env.VIDEO_UNDERSTAND_DATA_DIR;
+    else process.env.VIDEO_UNDERSTAND_DATA_DIR = prevData;
+    if (prevLib === undefined) delete process.env.TEXTLIB_ROOT;
+    else process.env.TEXTLIB_ROOT = prevLib;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
