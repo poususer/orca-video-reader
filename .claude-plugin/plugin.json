@@ -1,6 +1,6 @@
 {
   "name": "video-reader",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Turn YouTube, X, TikTok, Bilibili, Douyin and 1,000+ video sites into a searchable, prompt-injection-isolated local note library for AI agents via MCP.",
   "author": {
     "name": "poususer",
