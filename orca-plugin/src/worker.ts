@@ -24,6 +24,21 @@ const PLUGIN_ROOT = path.resolve(__dirname, '..', '..')
 const MCP_CONFIG_INFO = buildMcpConfigInfo(PLUGIN_ROOT)
 const BOTS_CACHE_TTL_MS = 15_000
 
+function readPluginVersion(rootDir: string): string {
+  for (const rel of ['orca-plugin.json', 'package.json']) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(path.join(rootDir, rel), 'utf8'))
+      const ver = String(parsed?.version || '').trim()
+      if (ver) return ver
+    } catch {
+      // try next manifest
+    }
+  }
+  return ''
+}
+
+const PLUGIN_VERSION = readPluginVersion(PLUGIN_ROOT)
+
 let activeQrServer: { server: http.Server; timer: NodeJS.Timeout } | null = null
 
 function closeQrServer() {
@@ -158,6 +173,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const st = rt.status()
     const bots = await getBotsCached()
     return {
+      pluginVersion: PLUGIN_VERSION,
       hasBiliCookie: Boolean(st.hasBiliCookie),
       biliUname: String(st.biliAccount?.uname || ''),
       biliMid: st.biliAccount?.mid ? String(st.biliAccount.mid) : '',

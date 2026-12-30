@@ -71,6 +71,7 @@ export interface AsrInstallState {
 }
 
 export interface StatusOutput {
+  pluginVersion?: string
   hasBiliCookie: boolean
   biliUname: string
   biliMid: string

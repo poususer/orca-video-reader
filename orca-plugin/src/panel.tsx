@@ -1519,6 +1519,15 @@ export default function Panel() {
                     </Stack>
                   </Stack>
                 </Box>
+
+                {st?.pluginVersion ? (
+                  <Box paddingX="xs">
+                    <Row justify="between" align="center">
+                      <Text size="xs" muted>{m.pluginVersionLabel}</Text>
+                      <Text size="xs" muted>{`Video Reader v${st.pluginVersion}`}</Text>
+                    </Row>
+                  </Box>
+                ) : null}
               </Stack>
             </Box>
           </Tab>
