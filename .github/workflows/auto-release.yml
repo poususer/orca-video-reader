@@ -1,0 +1,76 @@
+name: Auto Release on Version Bump
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: auto-release-main
+  cancel-in-progress: false
+
+jobs:
+  release-if-bumped:
+    name: Release if Version Bumped
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Detect manifest version & check existing tag
+        id: ver
+        run: |
+          VERSION=$(node --input-type=module <<'EOF'
+          import fs from 'node:fs';
+          const files = ['orca-plugin.json', 'package.json', '.claude-plugin/plugin.json', 'package-lock.json'];
+          const versions = Object.fromEntries(
+            files.map((f) => [f, String(JSON.parse(fs.readFileSync(f, 'utf8')).version || '').trim()])
+          );
+          const v = versions['orca-plugin.json'];
+          if (!/^\d+\.\d+\.\d+$/.test(v)) {
+            console.error('Invalid semver in orca-plugin.json:', v);
+            process.exit(1);
+          }
+          for (const [file, ver] of Object.entries(versions)) {
+            if (ver !== v) {
+              console.error('Version mismatch across manifests:', versions);
+              process.exit(1);
+            }
+          }
+          process.stdout.write(v);
+          EOF
+          )
+          TAG="v${VERSION}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Tag ${TAG} already exists — normal merge without version bump, skipping release."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "New version detected: ${TAG} — proceeding to verify and release."
+          fi
+
+      - name: Verify syntax & tests before tagging
+        if: steps.ver.outputs.exists == 'false'
+        run: |
+          npm run check
+          npm test
+
+      - name: Create Git tag & GitHub Release
+        if: steps.ver.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          gh release create "$TAG" \
+            --target "${GITHUB_SHA}" \
+            --title "${TAG}" \
+            --generate-notes
